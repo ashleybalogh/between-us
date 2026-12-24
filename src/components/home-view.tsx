@@ -44,7 +44,7 @@ export function HomeView() {
             Between Us
           </h1>
           <p className="mx-auto mt-5 max-w-xs text-sm leading-relaxed text-muted">
-            A deck that starts easy and does not stay there.
+            Talk first. Then closer. Then something new.
           </p>
         </header>
 
@@ -77,9 +77,9 @@ export function HomeView() {
         </div>
 
         <ul className="mt-8 space-y-2 pb-4 text-center text-sm leading-relaxed text-faint">
-          <li>Turns alternate. Truth or dare, your pick.</li>
-          <li>Both of you answer every truth.</li>
-          <li>Any card can be swapped once, free.</li>
+          <li>You both answer the questions.</li>
+          <li>Swap or pass any time. Nobody keeps count.</li>
+          <li>Going deeper takes both of you.</li>
         </ul>
       </div>
     </div>

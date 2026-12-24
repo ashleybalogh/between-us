@@ -81,15 +81,15 @@ export function SettingsView() {
 
         <div className="flex flex-1 flex-col justify-center gap-5 py-10">
           <Toggle
-            label="There's a toy in the house"
-            detail="Off, the cards that need one stay out of the deck and the ones asking whether you want one stay in. On, that swaps around."
+            label="Her toy is in play"
+            detail="On, the deck includes cards that use it. Off, it leaves them out."
             checked={toysInHouse}
             onChange={setToysInHouse}
           />
 
           <Toggle
             label="Show the draw counters"
-            detail="Tier, cards picked against the gate, and what's left in the pool. For working out why a night felt fast or slow."
+            detail="Stage, cards played, and what's left. For working out why a night felt fast or slow."
             checked={debugOverlay}
             onChange={setDebugOverlay}
           />

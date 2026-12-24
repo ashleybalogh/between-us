@@ -3,15 +3,15 @@ import { PlayingCard } from "@/components/playing-card";
 import { Button } from "@/components/ui/button";
 import { DebugPanel } from "@/components/debug-panel";
 import { ExploreVerdictPanel } from "@/components/explore-verdict";
+import type { CardKind, Tier, TryVerdict } from "@/lib/cards";
 import {
-  NEGOTIATION_CARD_ID,
-  PLAY_TIERS,
-  playable,
-  type CardKind,
-  type Tier,
-} from "@/lib/cards";
-import { currentBeats, displayName, possess, useGameStore } from "@/lib/game-store";
-import { gateFor, surpriseFor, type Mode } from "@/lib/modes";
+  available,
+  currentBeats,
+  displayName,
+  possess,
+  useGameStore,
+} from "@/lib/game-store";
+import { MODE_RULES, lastTier, stageFor, surpriseFor, type Mode } from "@/lib/modes";
 import { cn } from "@/lib/utils";
 
 function tap(ms = 12) {
@@ -22,33 +22,39 @@ function tap(ms = 12) {
   }
 }
 
-/** The ramp, quietly. Four marks, filling as the night escalates. */
-function TierRail({ tier, played, mode }: { tier: Tier; played: number; mode: Mode }) {
+/** Where the night is: one mark per stage, then the landing. */
+function TierRail({ tier, played, target, mode }: { tier: Tier; played: number; target: number; mode: Mode }) {
+  const { stages } = MODE_RULES[mode];
+  const stage = stageFor(mode, tier);
   return (
-    <div className="flex items-center justify-center gap-1.5" aria-hidden>
-      {PLAY_TIERS.map((step) => (
-        <span
-          key={step}
-          className={cn(
-            "h-0.5 rounded-full transition-all duration-[var(--motion-fast)] ease-[var(--ease-out)]",
-            step < tier && "w-6 bg-accent",
-            step === tier && "w-10 bg-accent/60",
-            step > tier && "w-6 bg-border-strong",
-          )}
-        />
-      ))}
-      <span
-        className={cn(
-          "h-0.5 w-3 rounded-full transition-colors duration-[var(--motion-fast)]",
-          tier >= 4 ? "bg-accent" : "bg-border-strong",
-        )}
-      />
-      <span className="sr-only">
-        Tier {tier}, {played} of {gateFor(mode)} played
-      </span>
+    <div className="flex flex-col items-center gap-2">
+      <div className="flex items-center justify-center gap-1.5" aria-hidden>
+        {stages.map((step) => (
+          <span
+            key={step.tier}
+            className={cn(
+              "h-0.5 rounded-full transition-all duration-[var(--motion-fast)] ease-[var(--ease-out)]",
+              step.tier < tier && "w-6 bg-accent",
+              step.tier === tier && "w-10 bg-accent/60",
+              step.tier > tier && "w-6 bg-border-strong",
+            )}
+          />
+        ))}
+        <span className={cn("h-0.5 w-3 rounded-full", stage ? "bg-border-strong" : "bg-accent")} />
+      </div>
+      <p className="text-[11px] uppercase tracking-[0.22em] text-faint">
+        {stage?.name ?? "Land"}
+        {stage ? <span className="sr-only">, {played} of {target} played</span> : null}
+      </p>
     </div>
   );
 }
+
+const TRY_CHOICES: { id: TryVerdict; label: string }[] = [
+  { id: "more", label: "More of that" },
+  { id: "another-time", label: "Another time" },
+  { id: "not-for-me", label: "Not for me" },
+];
 
 function KindButton({
   kind,
@@ -81,10 +87,18 @@ export function PlayView() {
   const drawNext = useGameStore((state) => state.drawNext);
   const nextBeat = useGameStore((state) => state.nextBeat);
   const swapCard = useGameStore((state) => state.swapCard);
+  const passCard = useGameStore((state) => state.passCard);
+  const resolveTry = useGameStore((state) => state.resolveTry);
+  const goDeeper = useGameStore((state) => state.goDeeper);
+  const stayHere = useGameStore((state) => state.stayHere);
   const endGame = useGameStore((state) => state.endGame);
   const setScreen = useGameStore((state) => state.setScreen);
   const [flipped, setFlipped] = useState(false);
+  const [enjoying, setEnjoying] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  // The private card someone is looking at alone. By id, so a new card is
+  // always face down from its very first frame.
+  const [lookingAt, setLookingAt] = useState<string | null>(null);
 
   const faceUp =
     game?.phase === "reveal" ||
@@ -108,6 +122,7 @@ export function PlayView() {
 
   useEffect(() => {
     setNote(null);
+    setEnjoying(false);
   }, [game?.current?.id, game?.phase]);
 
   if (!game) {
@@ -118,24 +133,24 @@ export function PlayView() {
     );
   }
 
+  const hidden = game.phase === "explore" && lookingAt !== game.current?.id;
   const beats = currentBeats(game);
   const beat = beats[game.beat] ?? null;
-  const truthLeft = playable(game.cards, game.remainingIds, {
-    tier: game.tier,
-    kind: "truth",
-    player: game.turn,
-  }).length;
-  const dareLeft = playable(game.cards, game.remainingIds, {
-    tier: game.tier,
-    kind: "dare",
-    player: game.turn,
-  }).length;
+  const truthLeft = available(game, "truth").length;
+  const dareLeft = available(game, "dare").length;
+  const deeper = stageFor(game.mode, (game.tier + 1) as Tier);
+  const atLastStage = game.tier === lastTier(game.mode);
+  const judging = game.phase === "reveal" && game.current?.kind === "try" && game.beat === 1;
 
   const surprise = surpriseFor(game.mode);
   const speaker = beat?.speaker ?? game.turn;
   const headline =
-    game.phase === "gratitude" || game.phase === "explore"
+    hidden
+      ? "Private"
+      : game.phase === "gratitude" || game.phase === "explore" || game.phase === "cooldown"
       ? "Both of you"
+      : game.phase === "checkpoint"
+        ? "Check in"
       : game.phase === "close"
         ? "Together"
         : displayName(names, speaker);
@@ -159,16 +174,8 @@ export function PlayView() {
   }
 
   function onSwap() {
-    const result = swapCard();
-    if (result === "unavailable") {
-      setNote("Nothing left at this depth to swap for.");
-      return;
-    }
-    if (result === "used") {
-      setNote("One swap per card.");
-      return;
-    }
-    tap(20);
+    if (swapCard() === "ok") tap(20);
+    else setNote("Nothing left to swap for here. You can still pass.");
   }
 
   function onNext() {
@@ -190,20 +197,29 @@ export function PlayView() {
             Close
           </button>
           <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-muted">
-            {game.phase === "over" ? "That's the night" : `${possess(names, game.turn)} turn`}
+            {game.phase === "over"
+              ? "That's the night"
+              : game.phase === "choose" || game.phase === "reveal"
+                ? `${possess(names, game.turn)} turn`
+                : ""}
           </p>
           <button
             type="button"
             onClick={endGame}
             className="h-11 px-1 text-sm text-muted transition-colors duration-[var(--motion-quick)] hover:text-fg"
           >
-            End
+            {game.phase === "over" ? "" : game.phase === "close" ? "Finish" : "Stop"}
           </button>
         </header>
 
         {game.phase !== "over" ? (
           <div className="pt-3">
-            <TierRail tier={game.tier} played={game.playedInTier} mode={game.mode} />
+            <TierRail
+              tier={game.tier}
+              played={game.playedInTier}
+              target={game.stageTarget}
+              mode={game.mode}
+            />
           </div>
         ) : null}
 
@@ -218,47 +234,42 @@ export function PlayView() {
               <p className="mt-2 min-h-10 text-center text-sm leading-relaxed text-muted">
                 {game.phase === "choose" &&
                   (note ??
-                    (surprise ? "You don't pick this one. Swap it if it isn't for you." : "Truth or dare."))}
-                {game.phase === "gratitude" && "This one is dealt, not chosen."}
+                    (surprise
+                      ? game.playedInTier === 0
+                        ? stageFor(game.mode, game.tier)?.line || "Your card."
+                        : "Your card."
+                      : "Truth or dare."))}
+                {game.phase === "gratitude" && "One thank you each before you go on."}
                 {game.phase === "explore" &&
-                  "Nobody is doing anything. This one only asks what you'd want."}
+                  (hidden ? "Don't turn it over together." : "Would you like to try this?")}
                 {game.phase === "cooldown" && "Not a card to get through. Take the time."}
                 {game.phase === "close" && "Landing it."}
                 {game.phase === "reveal" &&
                   (note ??
-                    beat?.instruction ??
-                    (game.beat === 1
-                      ? "Now your turn to answer."
-                      : game.current?.kind === "dare"
-                        ? "Do the thing."
-                        : "You answer first."))}
+                    (enjoying ? "Stay with it as long as you both like." : beat?.instruction))}
               </p>
 
               <div className="flex flex-1 flex-col items-center justify-center gap-4 py-6">
-                <PlayingCard
-                  card={game.current}
-                  flipped={faceUp && flipped}
-                  playerLabel={headline}
-                />
-                {game.tonightSource && game.current?.id === NEGOTIATION_CARD_ID ? (
-                  <p className="max-w-xs text-center text-sm leading-relaxed text-faint">
-                    The one you both said tonight to: {game.tonightSource}
+                {game.phase === "checkpoint" ? (
+                  <p className="font-display max-w-xs text-center text-3xl italic leading-snug text-fg">
+                    {atLastStage
+                      ? "Keep playing, or land it here?"
+                      : `Next is ${deeper?.name.toLowerCase()}. Ready, or stay here a bit?`}
                   </p>
-                ) : null}
+                ) : (
+                  <PlayingCard
+                    card={hidden ? null : game.current}
+                    flipped={faceUp && flipped && !hidden}
+                    playerLabel={headline}
+                  />
+                )}
               </div>
             </>
           )}
         </div>
 
-        {/*
-          Surprise modes get one button. Deliberately no shuffling or
-          coin-flip flourish on it: the kind is chosen by a counter against a
-          fixed ratio, and animating it as chance would misrepresent the
-          mechanic. A player who reads a run of dares as luck rather than
-          design draws the wrong conclusion about the deck.
-        */}
         {game.phase === "choose" && surprise ? (
-          <Button size="xl" className="w-full" onClick={onDraw} disabled={!truthLeft && !dareLeft}>
+          <Button size="xl" className="w-full" onClick={onDraw}>
             Draw
           </Button>
         ) : null}
@@ -270,26 +281,78 @@ export function PlayView() {
           </div>
         ) : null}
 
-        {game.phase === "reveal" ? (
+        {judging && !enjoying ? (
+          <div className="grid grid-cols-3 gap-2">
+            {TRY_CHOICES.map((choice) => (
+              <Button
+                key={choice.id}
+                size="lg"
+                variant="outline"
+                className="h-16 whitespace-normal px-2 text-sm leading-tight"
+                onClick={() => (choice.id === "more" ? setEnjoying(true) : resolveTry(choice.id))}
+              >
+                {choice.label}
+              </Button>
+            ))}
+          </div>
+        ) : null}
+
+        {judging && enjoying ? (
+          <Button size="xl" className="w-full" onClick={() => resolveTry("more")}>
+            Ready for the next one
+          </Button>
+        ) : null}
+
+        {game.phase === "reveal" && !judging ? (
           <div className="flex flex-col gap-3">
             <Button size="lg" className="w-full" onClick={onNext}>
               {lastBeat ? "Done" : "Next"}
             </Button>
-            {game.beat === 0 ? (
-              <Button
-                size="lg"
-                variant="outline"
-                className="w-full"
-                onClick={onSwap}
-                disabled={game.swapUsed}
-              >
-                {game.swapUsed ? "Swap used" : "Swap this card"}
+            <div className="flex gap-3">
+              {game.beat === 0 && !game.swapUsed ? (
+                <Button size="lg" variant="outline" className="flex-1" onClick={onSwap}>
+                  Swap
+                </Button>
+              ) : null}
+              <Button size="lg" variant="outline" className="flex-1" onClick={passCard}>
+                Pass
               </Button>
-            ) : null}
+            </div>
           </div>
         ) : null}
 
-        {game.phase === "explore" ? <ExploreVerdictPanel /> : null}
+        {game.phase === "checkpoint" ? (
+          <div className="flex flex-col gap-3">
+            {atLastStage ? null : (
+              <Button size="lg" className="w-full" onClick={goDeeper}>
+                We&apos;re both ready
+              </Button>
+            )}
+            <Button
+              size="lg"
+              variant={atLastStage ? "solid" : "outline"}
+              className="w-full"
+              onClick={stayHere}
+            >
+              {atLastStage ? "Two more" : "Stay here a bit"}
+            </Button>
+            <Button
+              size="lg"
+              variant="outline"
+              className="w-full"
+              onClick={atLastStage ? goDeeper : endGame}
+            >
+              Land it here
+            </Button>
+          </div>
+        ) : null}
+
+        {game.phase === "explore" ? (
+          <ExploreVerdictPanel
+            key={game.current?.id}
+            onLook={(looking) => setLookingAt(looking ? (game.current?.id ?? null) : null)}
+          />
+        ) : null}
 
         {game.phase === "gratitude" || game.phase === "cooldown" || game.phase === "close" ? (
           <Button size="xl" className="w-full" onClick={onNext}>
@@ -317,34 +380,18 @@ export function PlayView() {
 }
 
 function OverPanel() {
-  const game = useGameStore((state) => state.game);
-  const names = useGameStore((state) => state.names);
-  if (!game) return null;
-
-  const played = game.history.filter((entry) => entry.action === "played").length;
-  const deepest = game.history.reduce((max, entry) => Math.max(max, entry.tier), 0);
-  const swaps = game.history.filter((entry) => entry.action === "swapped");
-  const himSwaps = swaps.filter((entry) => entry.player === "him").length;
-  const herSwaps = swaps.filter((entry) => entry.player === "her").length;
-
+  const mode = useGameStore((state) => state.game?.mode);
+  if (!mode) return null;
+  // No counts. A tally of swaps or passes would make declining feel scored.
   return (
     <div className="stagger-in flex flex-1 flex-col items-center justify-center text-center">
       <p className="text-[11px] font-medium uppercase tracking-[0.28em] text-muted">
-        {game.mode === "heat" ? "Heat" : "Connection"}
+        {MODE_RULES[mode].label}
       </p>
-      <h2 className="font-display mt-4 text-5xl italic text-fg">That's the night.</h2>
+      <h2 className="font-display mt-4 text-5xl italic text-fg">That&apos;s the night.</h2>
       <p className="mt-5 max-w-xs text-sm leading-relaxed text-muted">
-        {played} card{played === 1 ? "" : "s"} played
-        {deepest >= 4 ? ", all the way to the close" : `, deepest was tier ${deepest}`}.
+        Put the phone down and stay where you are.
       </p>
-      {swaps.length ? (
-        <p className="mt-2 max-w-xs text-sm leading-relaxed text-faint">
-          {himSwaps ? `${displayName(names, "him")} swapped ${himSwaps}. ` : ""}
-          {herSwaps ? `${displayName(names, "her")} swapped ${herSwaps}.` : ""}
-        </p>
-      ) : (
-        <p className="mt-2 max-w-xs text-sm leading-relaxed text-faint">Neither of you swapped.</p>
-      )}
     </div>
   );
 }

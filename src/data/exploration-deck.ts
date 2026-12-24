@@ -3,21 +3,12 @@ import { buildDeck, type RawCard } from "@/lib/cards";
 /**
  * EXPLORATION SUPPLEMENT
  *
- * The heat deck describes what you already do. This one opens doors.
+ * An `explore` card asks a yes/no idea and is answered privately. Only a match
+ * is ever shown. A joint "tonight" deals the card's own `starter`: a small,
+ * safe first version of that exact idea.
  *
- * The `explore` kind is the point. An explore card never asks anyone to do
- * something — it asks what they'd want, and ends in a decision:
- *
- *   NOT FOR ME   — off the list. Never dealt again. No discussion owed.
- *   NOT TONIGHT  — stays live. Can be dealt again another night.
- *   TONIGHT      — moves to the top of the tier-3 queue for this session.
- *
- * That third outcome is the only way an explore card turns into an act, and
- * it takes both people choosing it. Everything else parks the idea intact.
- * A door that stays open is a better result than a yes extracted at 11pm.
- *
- * Deal one explore card at each tier transition in Heat mode, the way
- * gratitude cards are dealt. Never more than two in a night.
+ * Every explore card must therefore be a real yes/no idea with a starter.
+ * Open questions belong here as truths, where they are simply answered.
  */
 
 const RAW: RawCard[] = [
@@ -29,75 +20,82 @@ const RAW: RawCard[] = [
 
   // ─── TIER 2 · EXPLORE · what we already do, dialed ────────────────
   {
-    kind: "explore", audience: "both", tier: 2,
+    kind: "truth", audience: "both", tier: 2,
     text: "Praise or filth? Which one gets you there? Answer honestly, not the one you've been performing.",
-    followUp: "Whoever answered: give one line you'd want said, in the exact words.",
+    followUp: "Ask them for one line they'd want said, in the exact words.",
   },
   {
-    kind: "explore", audience: "both", tier: 2,
+    kind: "truth", audience: "both", tier: 2,
     text: "Throat, waiting, spanking, begging. Which do you want harder? Which softer?",
   },
   {
-    kind: "explore", audience: "both", tier: 2,
+    kind: "truth", audience: "both", tier: 2,
     text: "When you're told to wait, what's happening in your head? Is the waiting the good part, or the price of the good part?",
   },
   {
-    kind: "explore", audience: "both", tier: 2,
+    kind: "truth", audience: "both", tier: 2,
     text: "Is there something we do that you go along with more than you want? It comes off the list tonight.",
-    followUp: "Listener: thank them, and don't ask them to justify it. Not tonight, not tomorrow.",
+    followUp: "Thank them, and don't ask them to justify it. Not tonight, not tomorrow.",
   },
   {
-    kind: "explore", audience: "both", tier: 2,
+    kind: "truth", audience: "both", tier: 2,
     text: "What's the difference for you between being taken and being served? Which one have we been doing more of?",
   },
 
   // ─── TIER 2 · EXPLORE · adjacent territory ────────────────────────
   {
     kind: "explore", audience: "both", tier: 2,
-    text: "A rule that outlives tonight: something you have to do, or aren't allowed to do, until tomorrow morning. Interesting or not?",
+    starter: "Agree on one small rule that lasts until breakfast. Either of you can end it with a word.",
+    edge: true, text: "A rule that outlives tonight: something you have to do, or aren't allowed to do, until tomorrow morning. Interesting or not?",
   },
   {
     kind: "explore", audience: "both", tier: 2,
+    starter: "Pick a night this week. Write the first line of the message you'll send that morning, and read it out loud.",
     text: "Being told in the morning what's happening that night, and carrying it around all day. Yes or no?",
   },
   {
     kind: "explore", audience: "both", tier: 2,
-    text: "Earplugs or headphones on top of the blindfold — you can't hear me either. Hot or too much?",
+    starter: "Agree on a tap that means stop: two taps, anywhere. Then blindfold and headphones for three minutes, gentle touch only.",
+    edge: true, text: "Earplugs or headphones on top of the blindfold — you can't hear me either. Hot or too much?",
   },
   {
     kind: "explore", audience: "both", tier: 2,
-    text: "Playing other people. Strangers who just met, a scene we stay inside. Hot or embarrassing?",
+    starter: "You've never met. One of you starts the conversation. Stay in it for five minutes, and either of you can drop it by using a real name.",
+    edge: true, text: "Playing other people. Strangers who just met, a scene we stay inside. Hot or embarrassing?",
   },
   {
     kind: "explore", audience: "both", tier: 2,
-    text: "Resisting on purpose — you fight it, you're not supposed to win. Does that do anything for either of you?",
+    starter: "Say your stop word again first, because \"no\" is part of this game. Then two minutes of play wrestling, clothes or no clothes. Check in after.",
+    edge: true, text: "Resisting on purpose — you fight it, you're not supposed to win. Does that do anything for either of you?",
   },
   {
     kind: "explore", audience: "both", tier: 2,
-    text: "Marks that are still there in the morning. Where's the line — nowhere, somewhere covered, anywhere?",
+    starter: "Point to one spot where a mark is fine. One bite or one long kiss there, nowhere else.",
+    edge: true, text: "Marks that are still there in the morning. Where's the line — nowhere, somewhere covered, anywhere?",
+  },
+  {
+    kind: "truth", audience: "both", tier: 2,
+    toy: "asks", text: "If there were a toy for her in the house, would you want it? What appeals, or doesn't?",
+    followUp: "If you're both curious, choose it together another day.",
+  },
+  {
+    kind: "truth", audience: "both", tier: 2,
+    toy: "needs", text: "Her toy: him running it, or her running it while he watches? Which do you like better, and why?",
   },
   {
     kind: "explore", audience: "both", tier: 2,
-    text: "There's nothing in the house. If there were a toy for her, do you want it? Yes or no.",
-    followUp: "If it's a yes from both: neither of you buys it alone. That's a decision you make together, sober, another day.",
-  },
-  {
-    kind: "explore", audience: "both", tier: 2,
-    text: "The toy. Do you want him running it, or you running it while he watches?",
-  },
-  {
-    kind: "explore", audience: "both", tier: 2,
-    text: "The roles swapped for one night — whoever usually gives the instruction takes it instead. Curious, or not for you?",
+    starter: "Swap for ten minutes. Whoever usually follows gives three instructions. The other one follows them.",
+    edge: true, text: "The roles swapped for one night — whoever usually gives the instruction takes it instead. Curious, or not for you?",
   },
 
   // ─── TIER 3 · the negotiation that happens right before ───────────
   {
     kind: "dare", audience: "both", tier: 3,
-    text: "Whoever's taking the next card: name the tell you'd want noticed before you had to say the word.",
+    text: "Both of you: name the tell you'd want noticed before you had to say the word.",
   },
   {
     kind: "dare", audience: "both", tier: 3,
-    text: "The thing you both said yes to. Agree where it starts, where it stops, who calls it. Then do the first ten percent.",
+    text: "Each name something you'd like to try slowly tonight. Pick one together, and do only the first ten percent.",
   },
   {
     kind: "dare", audience: "him", tier: 3,
@@ -121,40 +119,25 @@ const RAW: RawCard[] = [
 
   // ─── TIER 4 · CLOSE · intensity-specific ──────────────────────────
   {
-    kind: "close", audience: "both", tier: 4,
+    kind: "close", slot: "body", audience: "both", tier: 5,
     text: "Water, blanket, ten minutes of nothing. Whoever was running it gets looked after too.",
   },
   {
-    kind: "close", audience: "both", tier: 4,
+    kind: "close", slot: "check", audience: "both", tier: 5,
     text: "One thing that worked, one that didn't. Both of you. Two sentences each.",
   },
   {
-    kind: "close", audience: "both", tier: 4,
+    kind: "close", slot: "check", audience: "both", tier: 5,
     text: "Anything tonight that turned out not to be for you? Say it now. It's gone.",
   },
   {
-    kind: "close", audience: "both", tier: 4,
+    kind: "close", slot: "check", audience: "both", tier: 5,
     text: "If the words were rough tonight, say the true version now.",
   },
   {
-    kind: "close", audience: "both", tier: 4,
+    kind: "close", slot: "check", audience: "both", tier: 5,
     text: "Set a reminder for tomorrow night to ask how this sat. Tomorrow's answer is different from tonight's.",
   },
 ];
 
 export const EXPLORATION_DECK = buildDeck(RAW, "explore");
-
-/**
- * DEMOTED TO stretch-deck.ts
- *
- * Three category-probes were cut: sensation, display, and "name something new."
- * They asked you to generate an answer from a blank page, which is the one
- * thing people can't do. The named, concrete versions live in the stretch deck
- * as ordinary dares — you find out by reacting to a specific thing, not by
- * inventing one.
- *
- * What stays here is the short list where doing it cold is genuinely a bad
- * idea: marks that last past the night, rules that outlive it, resistance,
- * roleplay, role reversal, sensory removal, and the dial cards about what
- * you already do.
- */

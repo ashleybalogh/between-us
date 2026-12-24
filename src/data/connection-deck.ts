@@ -3,7 +3,7 @@ import { buildDeck, type RawCard } from "@/lib/cards";
 const RAW: RawCard[] = [
   // ─── TIER 0 · SETUP ────────────────────────────────────────────────
   { kind: "setup", audience: "both", tier: 0, text: "Phones face down and out of reach. Not on silent — out of reach." },
-  { kind: "setup", audience: "both", tier: 0, text: "Either of you can pass on any card, once, with no reason given. A pass isn't a loss." },
+  { kind: "setup", audience: "both", tier: 0, text: "Either of you can pass on any card, with no reason given. A pass isn't a loss." },
   { kind: "setup", audience: "both", tier: 0, text: "Whoever answers second doesn't get to shorten their answer just because the first one was long." },
 
   // ─── TIER 1 · WARM ─────────────────────────────────────────────────
@@ -39,19 +39,19 @@ const RAW: RawCard[] = [
   {
     kind: "truth", audience: "both", tier: 2,
     text: "When in the last year were you most proud of yourself? Did I know at the time?",
-    followUp: "Listener: if you didn't know, say what you'd have done differently if you had.",
+    followUp: "If you didn't know, say what you'd have done differently if you had.",
   },
-  { kind: "truth", audience: "both", tier: 2, text: "What do you need more of from me this month? Be concrete enough that I could start tomorrow." , followUp: "Listener: repeat back what you heard, in your own words, before you answer yours." },
+  { kind: "truth", audience: "both", tier: 2, text: "What do you need more of from me this month? Be concrete enough that I could start tomorrow." , followUp: "Repeat back what you heard, in your own words." },
   { kind: "truth", audience: "both", tier: 2, text: "What's a question you've wanted to ask me and haven't? Ask it now." },
   { kind: "truth", audience: "both", tier: 2, text: "When do you feel most like yourself with me? When do you feel least?" },
   { kind: "truth", audience: "both", tier: 2, text: "What's something you want for yourself that has nothing to do with me or anyone else in this house?" },
   { kind: "truth", audience: "both", tier: 2, text: "How do you want to be taken care of that you never ask for?" },
   { kind: "truth", audience: "both", tier: 2, text: "What's a moment recently when you wanted me closer and didn't say so?" },
-  { kind: "truth", audience: "both", tier: 2, text: "What do you think I get wrong about you?", followUp: "Listener: your only line here is \"tell me more.\" No defending, no correcting." },
+  { kind: "truth", audience: "both", tier: 2, text: "What do you think I get wrong about you?", followUp: "Your only line here is \"tell me more.\" No defending, no correcting." },
   { kind: "truth", audience: "both", tier: 2, text: "What's something about your life you assumed would be settled by now?" },
   { kind: "truth", audience: "both", tier: 2, text: "What's a decision we made together that you'd make differently now?" },
   { kind: "truth", audience: "both", tier: 2, text: "What have you changed your mind about since we got together?" },
-  { kind: "truth", audience: "both", tier: 2, text: "What's a habit of mine you'd quietly like less of?", followUp: "Listener: say thank you. That's the whole response. You can come back to it tomorrow." },
+  { kind: "truth", audience: "both", tier: 2, text: "What's a habit of mine you'd quietly like less of?", followUp: "Say thank you. That's the whole response. You can come back to it tomorrow." },
   { kind: "truth", audience: "him", tier: 2, text: "What's something she does that you find more attractive than she has any idea about?" },
   { kind: "truth", audience: "her", tier: 2, text: "What did he think was nothing that mattered a lot to you?" },
 
@@ -87,7 +87,7 @@ const RAW: RawCard[] = [
   {
     kind: "truth", audience: "both", tier: 3,
     text: "Tell me something that's weighing on you and ask what I'd do about it.",
-    followUp: "Listener: before you give advice, tell them how they seem to be feeling about it. Get that right first.",
+    followUp: "Before you give advice, tell them how they seem to be feeling about it. Get that right first.",
   },
 
   { kind: "dare", audience: "both", tier: 3, text: "Hold their face and say the thing you're most afraid is too much to say." },
@@ -106,11 +106,11 @@ const RAW: RawCard[] = [
   { kind: "dare", audience: "both", tier: 3, text: "Look at them and say the thing you assume they already know." },
 
   // ─── TIER 4 · CLOSE ────────────────────────────────────────────────
-  { kind: "close", audience: "both", tier: 4, text: "Each name one moment from tonight you'll still be thinking about tomorrow." },
-  { kind: "close", audience: "both", tier: 4, text: "Tell them one thing you learned about them tonight that you didn't know this morning." },
-  { kind: "close", audience: "both", tier: 4, text: "One thing each of you does differently this week because of tonight." },
-  { kind: "close", audience: "both", tier: 4, text: "Say out loud what you want to happen next." },
-  { kind: "close", audience: "both", tier: 4, text: "Lie down and stay touching for five minutes. Phones stay where they are." },
+  { kind: "close", slot: "want", audience: "both", tier: 5, text: "Each name one moment from tonight you'll still be thinking about tomorrow." },
+  { kind: "close", slot: "want", audience: "both", tier: 5, text: "Tell them one thing you learned about them tonight that you didn't know this morning." },
+  { kind: "close", slot: "want", audience: "both", tier: 5, text: "One thing each of you does differently this week because of tonight." },
+  { kind: "close", slot: "want", audience: "both", tier: 5, text: "Say out loud what you want to happen next." },
+  { kind: "close", slot: "body", audience: "both", tier: 5, text: "Lie down and stay touching for five minutes. Phones stay where they are." },
 ];
 
 export const CONNECTION_DECK = buildDeck(RAW, "connection");

@@ -1,117 +1,141 @@
-import { byTier, checkPool, poolIsPlayable, type PromptCard, type Tier } from "@/lib/cards";
+import {
+  CLOSE_TIER,
+  checkPool,
+  type CardKind,
+  type PromptCard,
+  type StageNeed,
+  type Tier,
+} from "@/lib/cards";
+import { ARC_DECK } from "@/data/arc-deck";
 import { CONNECTION_DECK } from "@/data/connection-deck";
 import { HEAT_DECK } from "@/data/heat-deck";
 import { EXPLORATION_DECK } from "@/data/exploration-deck";
 import { STRETCH_DECK } from "@/data/stretch-deck";
 
-export type Mode = "connection" | "heat";
+export type Mode = "together" | "connection" | "heat";
 
-const connection = byTier(CONNECTION_DECK);
-const heat = byTier(HEAT_DECK);
-const exploration = byTier(EXPLORATION_DECK);
-const stretch = byTier(STRETCH_DECK);
+export type Stage = {
+  tier: Tier;
+  name: string;
+  line: string;
+  /** Cards played before the stage is done. */
+  length: number;
+  /**
+   * What the engine deals, slot by slot: T truth, D dare, X try it. Turns
+   * alternate, so odd and even slots are the two players: keep them balanced.
+   * Left out, the player picks truth or dare instead.
+   */
+  pattern?: string;
+  /** The furthest `step` each slot may deal. Past the end, anything goes. */
+  steps?: string;
+  /** Yes/no ideas offered on the way in. Stops early on a match. */
+  ideas?: number;
+};
 
-/**
- * The blend is a lookup, not an algorithm. Each entry names the tier slices
- * that make up that tier for that mode, and the pool is their concatenation.
- * There is deliberately no runtime weighting or balancing between decks: if a
- * mode needs different proportions, that is an edit to this table.
- *
- * Heat's tier 1 used to blend in connection's, on the theory that heat opened
- * too hot. That was wrong: heat tier 1 is foot rubs, necks and undressing each
- * other, which is already a warm tier. The connection cards were belt and
- * braces, and because eleven of the twenty-one tier-1 dares came from them, a
- * player picking dare drew mostly non-sexual cards for the whole opening tier.
- * Heat now opens on its own deck. Connection stays in the close, where landing
- * somewhere other than the peak is the point.
- *
- * Exploration and stretch are supplements to Heat, not modes of their own.
- * Exploration carries the explore cards plus a tier-0 line and its own close;
- * stretch is ordinary dares that ride the normal shuffle. Connection receives
- * neither.
- */
-const MODES: Record<Mode, Record<Tier, PromptCard[][]>> = {
+type ModeRules = {
+  label: string;
+  blurb: string;
+  stages: Stage[];
+  /** Ask before going deeper: deeper, stay, or land. */
+  checkpoints: boolean;
+  pool: PromptCard[];
+};
+
+const only = (deck: PromptCard[], kind: CardKind) => deck.filter((card) => card.kind === kind);
+
+/** The shared ideas are authored at tier 2 for Heat. Here they belong to stage 4. */
+const sharedIdeas = only(EXPLORATION_DECK, "explore").map((card) => ({ ...card, tier: 4 as Tier }));
+
+export const MODE_RULES: Record<Mode, ModeRules> = {
+  together: {
+    label: "The whole way",
+    blurb: "Talk first. Then closer, then something new. You choose when to go deeper.",
+    checkpoints: true,
+    stages: [
+      { tier: 1, name: "Know me", line: "Easy talk, light touch.", length: 4, pattern: "TTDD" },
+      { tier: 2, name: "Trust me", line: "Honest talk, slower touch.", length: 6, pattern: "TTDTTD", steps: "111222" },
+      { tier: 3, name: "Want me", line: "Say what you want. Take your time with it.", length: 6, pattern: "TDDTDD" },
+      { tier: 4, name: "Stretch", line: "Try something for a minute. Keep what you like.", length: 8, pattern: "XXTDXXDD", steps: "11223333", ideas: 3 },
+    ],
+    pool: [...ARC_DECK, ...sharedIdeas],
+  },
   connection: {
-    0: [connection[0]],
-    1: [connection[1]],
-    2: [connection[2]],
-    3: [connection[3]],
-    4: [connection[4]],
+    label: "Just talk",
+    blurb: "Connection only. Goes deep, stays clothed.",
+    checkpoints: false,
+    stages: [
+      { tier: 1, name: "Warm", line: "", length: 10 },
+      { tier: 2, name: "Open", line: "", length: 10 },
+      { tier: 3, name: "Deep", line: "", length: 10 },
+    ],
+    pool: CONNECTION_DECK,
   },
   heat: {
-    0: [heat[0], exploration[0]],
-    1: [heat[1]],
-    2: [heat[2], stretch[2], exploration[2]],
-    3: [heat[3], stretch[3], exploration[3]],
-    4: [heat[4], connection[4], exploration[4]],
+    label: "Just heat",
+    blurb: "For nights when you've already done the talking.",
+    checkpoints: false,
+    stages: [
+      { tier: 1, name: "Warm", line: "", length: 6, pattern: "TDDTDD" },
+      { tier: 2, name: "Open", line: "", length: 6, pattern: "TDDTDD", ideas: 1 },
+      { tier: 3, name: "Deep", line: "", length: 6, pattern: "TDDTDD", ideas: 1 },
+    ],
+    pool: [
+      ...HEAT_DECK,
+      ...STRETCH_DECK,
+      ...EXPLORATION_DECK,
+      ...CONNECTION_DECK.filter((card) => card.tier === CLOSE_TIER),
+    ],
   },
 };
 
-/**
- * Cards a player must pick at a tier before the next one unlocks.
- *
- * Connection is anchored on Aron's procedure: 36 items in three sets of twelve
- * over about 45 minutes, with the escalation across sets doing the work. Ten
- * per tier is thirty picked cards, close to that shape. Six was reaching the
- * deep material before enough disclosure had accumulated to carry it.
- *
- * Heat stays at six. The gate is denominated in cards, and a dare costs far
- * more wall-clock time than answering a question, so six cards there is
- * already a longer tier than ten in Connection. Card count and elapsed time
- * are not the same currency.
- */
-export const TIER_GATE: Record<Mode, number> = {
-  connection: 10,
-  heat: 6,
-};
+export const MODE_LIST: Mode[] = ["together", "connection", "heat"];
 
-export function gateFor(mode: Mode): number {
-  return TIER_GATE[mode];
+export function stageFor(mode: Mode, tier: Tier): Stage | null {
+  return MODE_RULES[mode].stages.find((stage) => stage.tier === tier) ?? null;
 }
 
-/**
- * Whether the engine picks the kind instead of the player.
- *
- * Heat draws. The truth/dare pick was defensible when those categories were
- * the only structure in the game; they are not any more. Swap is the better
- * consent signal — declining a specific card says more than avoiding a whole
- * category — and the pick lets a player hide, which is the opposite of what
- * the stretch deck is for.
- *
- * Connection keeps the pick. Its tier-3 cards are heavy, and a moment of
- * consent before a heavy question arrives is worth more there than the stretch
- * is. That is a claim about how a night lands, so it stays a flag rather than
- * a migration until both have been played.
- */
-export const SURPRISE_DRAW: Record<Mode, boolean> = {
-  connection: false,
-  heat: true,
-};
+export function lastTier(mode: Mode): Tier {
+  return MODE_RULES[mode].stages.at(-1)!.tier;
+}
 
+/** Whether the engine picks the kind instead of the player. */
 export function surpriseFor(mode: Mode): boolean {
-  return SURPRISE_DRAW[mode];
+  return MODE_RULES[mode].stages.every((stage) => stage.pattern);
 }
 
-const TIERS: Tier[] = [0, 1, 2, 3, 4];
+const KIND: Record<string, CardKind> = { T: "truth", D: "dare", X: "try" };
 
-/**
- * The toy flag, by card id.
- *
- * Listed by id rather than matched on text so that rewording a card cannot
- * silently change which cards these are. Ids encode array position, so
- * inserting a card above one of these renames it — which assertDecks catches
- * at boot rather than letting the wrong card get suppressed.
- */
-const TOY_DARES = ["stretch-t2-dare-19", "stretch-t2-dare-20", "stretch-t2-dare-21"];
-const TOY_QUESTIONS = ["explore-t2-explore-12", "explore-t2-explore-13"];
-
-/** Cards the toy flag takes out of the deck, in whichever direction it is set. */
-export function toySuppressed(toysInHouse: boolean): Set<string> {
-  return new Set(toysInHouse ? TOY_QUESTIONS : TOY_DARES);
+/** The kind for a slot. "Stay longer" runs past the end and starts the pattern again. */
+export function kindAt(stage: Stage, slot: number): CardKind {
+  const pattern = stage.pattern ?? "TD";
+  return KIND[pattern[slot % pattern.length]!]!;
 }
 
-export function poolFor(mode: Mode): PromptCard[] {
-  return TIERS.flatMap((tier) => MODES[mode][tier].flat());
+/** How far along a slot is. Stages without steps don't restrict anything. */
+export function stepAt(stage: Stage | null, slot: number): 1 | 2 | 3 | undefined {
+  if (!stage?.steps) return undefined;
+  return (Number(stage.steps[slot] ?? 3) as 1 | 2 | 3) || 3;
+}
+
+/** The toy setting takes out one side or the other. */
+export function poolFor(mode: Mode, toysInHouse?: boolean): PromptCard[] {
+  const pool = MODE_RULES[mode].pool;
+  if (toysInHouse === undefined) return pool;
+  return pool.filter((card) => !card.toy || card.toy === (toysInHouse ? "needs" : "asks"));
+}
+
+function needs(mode: Mode): StageNeed[] {
+  return MODE_RULES[mode].stages.map((stage) => {
+    // One player draws every other slot. Allow for a swap on each.
+    const worst = (letter: string) => {
+      const pattern = stage.pattern;
+      if (!pattern) return letter === "X" ? 0 : stage.length;
+      const count = (from: number) =>
+        [...pattern].filter((item, i) => i % 2 === from && item === letter).length;
+      return Math.max(count(0), count(1)) * 2;
+    };
+    return { tier: stage.tier, truths: worst("T"), dares: worst("D"), tries: worst("X") };
+  });
 }
 
 export type ModeInfo = {
@@ -123,78 +147,12 @@ export type ModeInfo = {
 };
 
 export function modeInfo(mode: Mode): ModeInfo {
-  const pool = poolFor(mode);
+  const problems = checkPool(MODE_RULES[mode].pool, needs(mode));
   return {
     id: mode,
-    label: mode === "connection" ? "Connection" : "Heat",
-    blurb:
-      mode === "connection"
-        ? "The long ramp. Ends where it should."
-        : "Same ramp, further along. Not the upgrade.",
-    playable: poolIsPlayable(pool, gateFor(mode)),
-    problems: checkPool(pool, gateFor(mode)),
+    label: MODE_RULES[mode].label,
+    blurb: MODE_RULES[mode].blurb,
+    playable: !problems.some((problem) => problem.severity === "error"),
+    problems,
   };
 }
-
-export const MODE_LIST: Mode[] = ["connection", "heat"];
-
-/**
- * Boot assertions. A composition mistake produces a thinner game rather than
- * an error, so it has to be asserted or it ships.
- *
- * The deploy workflow runs deck:check before building, so throwing here cannot
- * reach a deployed page — it fails the build instead, which is the point.
- */
-function assertDecks(): void {
-  const problems: string[] = [];
-  const sources: [string, PromptCard[]][] = [
-    ["connection", CONNECTION_DECK],
-    ["heat", HEAT_DECK],
-    ["exploration", EXPLORATION_DECK],
-    ["stretch", STRETCH_DECK],
-  ];
-
-  // A deck that exists but is composed into no mode is dead content. This is
-  // the check that catches a deck missing from the MODES table — the per-tier
-  // checks below do not, because another deck covers for it.
-  const dealt = new Set(MODE_LIST.flatMap((mode) => poolFor(mode)).map((card) => card.id));
-  for (const [name, deck] of sources) {
-    if (deck.length && !deck.some((card) => dealt.has(card.id))) {
-      problems.push(`the ${name} deck is in the repo but no mode composes it — every one of its ${deck.length} cards is unreachable`);
-    }
-  }
-
-  for (const mode of MODE_LIST) {
-    for (const tier of [1, 2, 3] as Tier[]) {
-      const slices = MODES[mode][tier];
-      const pool = slices.flat();
-      if (!pool.length) {
-        problems.push(`${mode} tier ${tier} composes to an empty pool`);
-        continue;
-      }
-      const carries = slices.some(
-        (slice) =>
-          slice.some((card) => card.kind === "truth") &&
-          slice.some((card) => card.kind === "dare"),
-      );
-      if (!carries) {
-        problems.push(
-          `${mode} tier ${tier}: no single source deck contributes both a truth and a dare`,
-        );
-      }
-    }
-  }
-
-  const known = new Set(sources.flatMap(([, deck]) => deck).map((card) => card.id));
-  for (const id of [...TOY_DARES, ...TOY_QUESTIONS]) {
-    if (!known.has(id)) {
-      problems.push(`toy card id ${id} no longer resolves — a card was inserted above it`);
-    }
-  }
-
-  if (problems.length) {
-    throw new Error("Deck composition is broken:\n  - " + problems.join("\n  - "));
-  }
-}
-
-assertDecks();

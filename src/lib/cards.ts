@@ -4,6 +4,7 @@ export type CardKind =
   | "setup"
   | "truth"
   | "dare"
+  | "try"
   | "gratitude"
   | "explore"
   | "cooldown"
@@ -16,9 +17,18 @@ export type Audience = "both" | "him" | "her";
  * 1  warm      low disclosure / low contact
  * 2  open      real disclosure / real contact
  * 3  deep      the cards that only work once you're already there
- * 4  close     landing the night
+ * 4  stretch   only The Whole Way uses it
+ * 5  close     landing the night, in every mode
  */
-export type Tier = 0 | 1 | 2 | 3 | 4;
+export type Tier = 0 | 1 | 2 | 3 | 4 | 5;
+
+/** Close cards are dealt one per slot, so a night never lands the same way twice. */
+export type CloseSlot = "body" | "stop" | "photos" | "check" | "want" | "thanks";
+
+export const CLOSE_TIER: Tier = 5;
+
+/** The landing runs in this order. `photos` and `stop` only when they apply. */
+export const CLOSE_ORDER: CloseSlot[] = ["body", "stop", "photos", "check", "want", "thanks"];
 
 export interface PromptCard {
   id: string;
@@ -30,82 +40,70 @@ export interface PromptCard {
   reciprocal?: boolean;
   /** Listener beat. Shown after the answer, before the next draw. */
   followUp?: string;
+  /** Explore cards only: the small first version dealt when both say tonight. */
+  starter?: string;
+  /** Explore cards only: a real stretch, not something close to what they do. */
+  edge?: boolean;
+  /** Close cards only. */
+  slot?: CloseSlot;
+  /** "needs" a toy in the house, or "asks" whether you'd want one. */
+  toy?: "needs" | "asks";
+  /** Assumes someone still has clothes on. */
+  needsClothes?: boolean;
+  /** After this card, assume clothes are off. */
+  strips?: boolean;
+  /** A finisher. Only dealt in the last slot of a stage. */
+  late?: boolean;
+  /** How far along a stage this belongs. Left out means 1, fine from the start. */
+  step?: 1 | 2 | 3;
+  /** Involves a photo, so the close must deal with it. */
+  photo?: boolean;
 }
 
 export type RawCard = Omit<PromptCard, "id">;
 
+/** The tier from which a deck's dares assume clothes are off. */
+const BARE_FROM: Record<string, Tier> = { heat: 3, stretch: 3, arc: 4 };
+
 export const buildDeck = (raw: RawCard[], slug: string): PromptCard[] =>
-  raw.map((card, i) => ({
-    reciprocal: card.kind === "truth" ? true : undefined,
-    ...card,
-    id: `${slug}-t${card.tier}-${card.kind}-${i}`,
-  }));
-
-/**
- * Draw rules (the part that matters more than the card text):
- *
- * 1. Deal every tier-0 card first, in array order, before the game starts.
- * 2. Tier N+1 does not unlock until at least `gate` cards from tier N have
- *    been played. The gate is per mode — see TIER_GATE in modes.ts.
- * 3. Never deal down a tier once unlocked, except on a swap.
- * 4. Any card can be swapped once by the person it names. A swap deals a
- *    replacement from the same tier and costs nothing.
- * 5. The night ends on tier 4. Deal 3-4 close cards; don't let the app
- *    just run out of cards.
- */
-/**
- * Fallback only. The gate that actually runs is per mode: a dare costs far
- * more wall-clock time than answering a question, so the same card count buys
- * a much longer tier in Heat than in Connection. See TIER_GATE in modes.ts.
- */
-export const DEFAULT_TIER_GATE = 6;
-
-/**
- * Target share of truths when a mode draws instead of letting the player pick.
- *
- * Never draw at random from the combined pool: Heat tier 2 is 8 truths against
- * 44 dares, so a random draw is 85% dares and the truths — the highest-value
- * cards in the deck for what this game is for — effectively disappear. Draw the
- * kind first against this ratio, then a card from that kind's pool.
- */
-export const TRUTH_RATIO = 1 / 3;
+  raw.map((card, i) => {
+    const bareFrom = BARE_FROM[slug];
+    const physical = card.kind === "dare" || card.kind === "try";
+    return {
+      // A truth written for one person is answered by that person alone.
+      reciprocal: card.kind === "truth" ? card.audience === "both" : undefined,
+      strips:
+        physical && bareFrom !== undefined && card.tier >= bareFrom && !card.needsClothes
+          ? true
+          : undefined,
+      ...card,
+      id: `${slug}-t${card.tier}-${card.kind}-${i}`,
+    };
+  });
 
 /** Outcome of an `explore` card. Only "not-for-me" outlives the night. */
 export type ExploreVerdict = "not-for-me" | "not-tonight" | "tonight";
 
-/** The id of the tier-3 dare a joint "tonight" verdict queues. */
-export const NEGOTIATION_CARD_ID = "explore-t3-dare-16";
-
 /**
- * Explore cards:
- *  - dealt, never chosen (like gratitude), at tier transitions in Heat mode
- *  - max two per night, never in tier 1 or tier 4
- *  - "not-for-me" from EITHER partner removes the card permanently
- *  - "tonight" requires BOTH; it queues the negotiation dare at the top of tier 3
- *  - "not-tonight" is the default and returns the card to the pool
- */
-export const MAX_EXPLORE_PER_NIGHT = 2;
-
-/**
- * Cooldown cards are dealt automatically inside tier 3 — never picked, never
- * swapped. One after every COOLDOWN_EVERY tier-3 cards, and one unconditionally
- * before the tier 3 -> 4 transition.
+ * Cooldown cards are dealt automatically inside a mode's last stage, never
+ * picked, never swapped. One after every COOLDOWN_EVERY cards, and one on the
+ * way into the close.
  *
- * They are the landing between intense cards, not the end of the night. Tier 4
+ * They are the landing between intense cards, not the end of the night. The
  * close cards still run separately.
  */
 export const COOLDOWN_EVERY = 3;
 
-/** Tier 4 deals this many close cards, then the night is over. */
-export const CLOSE_CARDS = 4;
+/** The verdict on a `try` card, given by the person who felt it. */
+export type TryVerdict = "more" | "another-time" | "not-for-me";
 
-/** The tiers a player actually chooses truth-or-dare on. */
-export const PLAY_TIERS: Tier[] = [1, 2, 3];
+/** How many cards "stay here a bit longer" adds. Even, so turns stay fair. */
+export const STAY_CARDS = 2;
 
 export type TierIndex = Record<Tier, PromptCard[]>;
 
 export function byTier(cards: PromptCard[]): TierIndex {
-  const index: TierIndex = { 0: [], 1: [], 2: [], 3: [], 4: [] };
+  const index: TierIndex = { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [] };
   for (const card of cards) index[card.tier].push(card);
   return index;
 }
@@ -132,56 +130,82 @@ export function shuffle<T>(items: T[]): T[] {
   return next;
 }
 
-/**
- * Rule 2 and 3 live here: the pool is the current tier only, never lower and
- * never higher. `exclude` carries the card being swapped away from, so a swap
- * cannot hand back the card it replaced.
- */
+export type DrawOptions = {
+  tier: Tier;
+  kind: CardKind;
+  player: PlayerId;
+  exclude?: string;
+  /** Someone has already been undressed tonight. */
+  undressed?: boolean;
+  /** This is the last slot of the stage, so finishers are allowed. */
+  lastSlot?: boolean;
+  /** The furthest step the stage has reached. */
+  step?: 1 | 2 | 3;
+};
+
+/** The current tier only, never lower or higher, minus cards the moment rules out. */
 export function playable(
   cards: PromptCard[],
   remainingIds: string[],
-  opts: { tier: Tier; kind: CardKind; player: PlayerId; exclude?: string },
+  opts: DrawOptions,
 ): PromptCard[] {
-  const byId = new Map(cards.map((card) => [card.id, card]));
-  const out: PromptCard[] = [];
-  for (const id of remainingIds) {
-    if (id === opts.exclude) continue;
-    const card = byId.get(id);
-    if (!card) continue;
-    if (card.tier !== opts.tier) continue;
-    if (card.kind !== opts.kind) continue;
-    if (!addressed(card, opts.player)) continue;
-    out.push(card);
-  }
-  return out;
+  const remaining = new Set(remainingIds);
+  return cards.filter(
+    (card) =>
+      remaining.has(card.id) &&
+      card.id !== opts.exclude &&
+      card.tier === opts.tier &&
+      card.kind === opts.kind &&
+      addressed(card, opts.player) &&
+      !(card.needsClothes && opts.undressed) &&
+      !(card.late && !opts.lastSlot) &&
+      (card.step ?? 1) <= (opts.step ?? 3),
+  );
 }
 
-export function draw(
-  cards: PromptCard[],
-  remainingIds: string[],
-  opts: { tier: Tier; kind: CardKind; player: PlayerId; exclude?: string },
-): PromptCard | null {
-  const [picked] = shuffle(playable(cards, remainingIds, opts));
-  return picked ?? null;
+export function draw(cards: PromptCard[], remainingIds: string[], opts: DrawOptions) {
+  const pool = playable(cards, remainingIds, opts);
+  // In the last slot of the last stage a finisher is the point, if there is one.
+  const late = pool.filter((card) => card.late);
+  if (late.length) return shuffle(late)[0] ?? null;
+  // Once things have moved on, don't drop back to an opening card if there's a choice.
+  const onward = opts.step && opts.step > 1 ? pool.filter((card) => (card.step ?? 1) > 1) : [];
+  return shuffle(onward.length ? onward : pool)[0] ?? null;
 }
 
 /**
- * The beats a single card is played in. A reciprocal truth is answered by the
- * partner first and the person who drew it second; a listener beat, when the
- * card carries one, lands after both answers and before the next draw.
+ * The beats a card is played in.
+ *
+ * A listener line comes straight after the answer it responds to. On a truth
+ * both people answer, that means answer, response, answer, response.
+ * A try card is asked for, done for a minute, then judged by whoever felt it.
  */
-export type Beat = { speaker: PlayerId | null; instruction: string | null };
+export type Beat = { speaker: PlayerId; instruction: string };
 
 export function beatsFor(card: PromptCard, turn: PlayerId): Beat[] {
-  const beats: Beat[] = [];
-  if (card.kind === "truth" && card.reciprocal !== false) {
-    beats.push({ speaker: other(turn), instruction: null });
-    beats.push({ speaker: turn, instruction: null });
-  } else {
-    beats.push({ speaker: turn, instruction: null });
+  const partner = other(turn);
+  if (card.kind === "try") {
+    return [
+      { speaker: turn, instruction: "Ask first. If it's a yes, try it for about a minute." },
+      { speaker: partner, instruction: "You felt it, so you decide." },
+    ];
   }
-  if (card.followUp) beats.push({ speaker: other(turn), instruction: card.followUp });
-  return beats;
+  if (card.kind !== "truth") {
+    const beats: Beat[] = [
+      { speaker: turn, instruction: card.audience === "both" ? "Your card. It takes both of you." : "This one's yours to do." },
+    ];
+    if (card.followUp) beats.push({ speaker: partner, instruction: card.followUp });
+    return beats;
+  }
+  const both = card.reciprocal !== false;
+  const order = both ? [partner, turn] : [turn];
+  return order.flatMap((speaker, i) => {
+    const beats: Beat[] = [
+      { speaker, instruction: !both ? "This one's just for you to answer." : i === 0 ? "You answer first." : "Now you answer it." },
+    ];
+    if (card.followUp) beats.push({ speaker: other(speaker), instruction: card.followUp });
+    return beats;
+  });
 }
 
 /* ------------------------------------------------------------------ *
@@ -196,12 +220,13 @@ export function beatsFor(card: PromptCard, turn: PlayerId): Beat[] {
 export type DeckProblem = { severity: "error" | "warn"; where: string; detail: string };
 
 /**
- * A card may look forward — "for the next three cards" is a legitimate
- * modifier and several cards use it. A card may not look backward: the shuffle
- * gives no guarantee about what preceded it, so a card that assumes a
- * predecessor breaks the first time it is dealt first.
+ * Every card stands alone. The shuffle promises nothing about what came before
+ * or what comes next, so a card may say "for five minutes" but not "for the
+ * next three cards".
  */
-const BACKWARD_REFERENCE: RegExp[] = [
+const NEIGHBOR_REFERENCE: RegExp[] = [
+  /\bnext (two|three|four|five|\d+) cards?\b/i,
+  /\byou both said yes\b/i,
   /\bjust (read|said|did|drew|played|picked|answered)\b/i,
   /\b(last|previous|preceding) card\b/i,
   /\bthe card before\b/i,
@@ -211,84 +236,59 @@ const BACKWARD_REFERENCE: RegExp[] = [
   /^\s*(same|likewise|now the same)\b/i,
 ];
 
-export function checkPool(pool: PromptCard[], gate = DEFAULT_TIER_GATE): DeckProblem[] {
+export type StageNeed = { tier: Tier; truths: number; dares: number; tries: number };
+
+/** `stages` is how many of each kind one player may need, per stage. */
+export function checkPool(pool: PromptCard[], stages: StageNeed[]): DeckProblem[] {
   const problems: DeckProblem[] = [];
-  const tiers = byTier(pool);
+  const add = (severity: DeckProblem["severity"], where: string, detail: string) =>
+    problems.push({ severity, where, detail });
 
-  if (!tiers[0].length) {
-    problems.push({ severity: "error", where: "tier 0", detail: "no setup cards to open on" });
-  }
+  if (!pool.some((card) => card.tier === 0)) add("error", "setup", "no setup cards to open on");
 
-  for (const tier of PLAY_TIERS) {
-    for (const kind of ["truth", "dare"] as const) {
+  for (const stage of stages) {
+    for (const [kind, need] of [
+      ["truth", stage.truths],
+      ["dare", stage.dares],
+      ["try", stage.tries],
+    ] as const) {
       for (const player of ["him", "her"] as const) {
-        const count = tiers[tier].filter(
-          (card) => card.kind === kind && addressed(card, player),
+        // Worst case: no toy, clothes off, not the last slot.
+        const count = pool.filter(
+          (card) =>
+            card.tier === stage.tier &&
+            card.kind === kind &&
+            addressed(card, player) &&
+            !card.needsClothes &&
+            !card.late &&
+            card.toy !== "needs",
         ).length;
-        if (count === 0) {
-          problems.push({
-            severity: "error",
-            where: `tier ${tier} / ${kind}`,
-            detail: `nothing dealable to ${player} — picking ${kind} here dead-ends`,
-          });
-        } else if (count < gate) {
-          problems.push({
-            severity: "warn",
-            where: `tier ${tier} / ${kind}`,
-            detail: `${count} for ${player}, gate is ${gate} — a ${kind}-only player runs dry before the tier does`,
-          });
+        if (count < need) {
+          add("error", `stage ${stage.tier} / ${kind}`, `${count} for ${player}, needs ${need}`);
         }
       }
     }
-  }
-
-  // Gratitude lands on a gate crossing between play tiers: 1 to 2 and 2 to 3.
-  // The jump into tier 4 is the close, which has its own cards.
-  const crossings = PLAY_TIERS.length - 1;
-  const gratitude = pool.filter((card) => card.kind === "gratitude").length;
-  if (gratitude < crossings) {
-    problems.push({
-      severity: "warn",
-      where: "gratitude",
-      detail: `${gratitude} cards for ${crossings} tier crossings`,
-    });
-  }
-
-  const close = tiers[4].filter((card) => card.kind === "close").length;
-  if (close < 3) {
-    problems.push({
-      severity: "error",
-      where: "tier 4",
-      detail: `${close} close cards, the night needs at least 3 to land`,
-    });
-  }
-
-  for (const card of pool) {
-    const hit = BACKWARD_REFERENCE.find((pattern) => pattern.test(card.text));
-    if (hit) {
-      problems.push({
-        severity: "error",
-        where: card.id,
-        detail: `text assumes what came before it: "${card.text.slice(0, 60)}…"`,
-      });
+    if (
+      stage.tier > 1 &&
+      !pool.some((card) => card.kind === "gratitude" && card.tier === stage.tier - 1)
+    ) {
+      add("error", "gratitude", `none for the crossing into stage ${stage.tier}`);
     }
   }
 
+  for (const slot of ["body", "want"] as const) {
+    if (!pool.some((card) => card.slot === slot)) add("error", "close", `no ${slot} card`);
+  }
+
+  for (const card of pool) {
+    if (card.kind === "explore" && !card.starter) add("error", card.id, "idea has no starter");
+    if (card.kind === "close" && !card.slot) add("error", card.id, "close card has no slot");
+    if (card.photo && !pool.some((item) => item.slot === "photos")) {
+      add("error", card.id, "takes a photo but the close never deals with it");
+    }
+    if (NEIGHBOR_REFERENCE.some((pattern) => pattern.test(card.text))) {
+      add("error", card.id, `depends on another card: "${card.text.slice(0, 60)}"`);
+    }
+  }
   return problems;
-}
-
-export function poolIsPlayable(pool: PromptCard[], gate = DEFAULT_TIER_GATE): boolean {
-  return !checkPool(pool, gate).some((problem) => problem.severity === "error");
-}
-
-export function deckStats(pool: PromptCard[]) {
-  const tiers = byTier(pool);
-  return {
-    total: pool.length,
-    byTier: PLAY_TIERS.map((tier) => ({
-      tier,
-      truths: tiers[tier].filter((card) => card.kind === "truth").length,
-      dares: tiers[tier].filter((card) => card.kind === "dare").length,
-    })),
-  };
 }

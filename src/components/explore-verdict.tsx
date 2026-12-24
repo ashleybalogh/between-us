@@ -9,27 +9,18 @@ const CHOICES: { id: ExploreVerdict; label: string }[] = [
   { id: "tonight", label: "Tonight" },
 ];
 
-const OUTCOME: Record<ExploreVerdict, string> = {
-  "not-for-me": "Off the list. It will not come up again, and nobody owes an explanation.",
-  "not-tonight": "Parked. It stays on the list for another night.",
-  tonight: "Both of you. It comes back at tier three, and you agree the shape of it first.",
-};
-
-type Step = "first" | "handoff" | "second" | "revealed";
+type Step = "cover" | "first" | "handoff" | "second" | "revealed";
 
 /**
- * The three-way verdict on an explore card.
+ * Both answer in private, and only a match is ever shown. If it isn't a match,
+ * neither is told what the other picked, so a yes never costs anything.
+ * Backgrounding the app counts as not tonight.
  *
- * The whole design constraint is rule 2: neither answer may be visible until
- * both are in. So the first two verdicts live in refs and never reach the
- * render tree — they are copied into state only at the reveal. A second answer
- * given after seeing the first is not an independent answer, and an explore
- * card whose answers are not independent is worse than no card.
- *
- * Rule 3: anything ambiguous is not-tonight. Backgrounding the app abandons
- * the card, which returns it to the pool and changes nothing.
+ * The card stays face down until one person says they're the only one looking,
+ * and goes face down again for the handover. `onLook` tells the play screen
+ * when it may show the card. Mount with a key per card so nothing carries over.
  */
-export function ExploreVerdictPanel() {
+export function ExploreVerdictPanel({ onLook }: { onLook: (looking: boolean) => void }) {
   const game = useGameStore((state) => state.game);
   const names = useGameStore((state) => state.names);
   const resolveExplore = useGameStore((state) => state.resolveExplore);
@@ -38,19 +29,7 @@ export function ExploreVerdictPanel() {
 
   const first = useRef<ExploreVerdict | null>(null);
   const second = useRef<ExploreVerdict | null>(null);
-  const [step, setStep] = useState<Step>("first");
-  const [shown, setShown] = useState<{ first: ExploreVerdict; second: ExploreVerdict } | null>(
-    null,
-  );
-
-  const cardId = game?.current?.id ?? null;
-
-  useEffect(() => {
-    first.current = null;
-    second.current = null;
-    setShown(null);
-    setStep("first");
-  }, [cardId]);
+  const [step, setStep] = useState<Step>("cover");
 
   // Rule 3. Deliberately not an unmount cleanup: StrictMode's double-mount
   // would fire it on a perfectly live card.
@@ -72,62 +51,49 @@ export function ExploreVerdictPanel() {
   function choose(verdict: ExploreVerdict) {
     if (step === "first") {
       first.current = verdict;
+      onLook(false);
       setStep("handoff");
       return;
     }
     if (step === "second") {
       second.current = verdict;
       resolveExplore(first.current ?? "not-tonight", verdict);
-      setShown({ first: first.current ?? "not-tonight", second: verdict });
+      onLook(true);
       setStep("revealed");
     }
   }
 
-  if (step === "handoff") {
+  if (step === "cover" || step === "handoff") {
+    const holder = displayName(names, step === "cover" ? firstPlayer : secondPlayer);
     return (
       <div className="flex flex-col gap-3">
         <p className="text-center text-sm leading-relaxed text-muted">
-          Locked in. Hand the phone to {displayName(names, secondPlayer)} without saying anything.
+          {step === "cover"
+            ? `This next one is private. ${holder}, take the phone and turn it away. You'll each answer alone, and you only find out if you both say yes.`
+            : `Locked in. Pass the phone to ${holder}, and don't give anything away.`}
         </p>
-        <Button size="xl" className="w-full" onClick={() => setStep("second")}>
-          I have it
+        <Button
+          size="xl"
+          className="w-full"
+          onClick={() => {
+            onLook(true);
+            setStep(step === "cover" ? "first" : "second");
+          }}
+        >
+          Only I can see it
         </Button>
       </div>
     );
   }
 
-  if (step === "revealed" && shown) {
-    const joint =
-      shown.first === "not-for-me" || shown.second === "not-for-me"
-        ? "not-for-me"
-        : shown.first === "tonight" && shown.second === "tonight"
-          ? "tonight"
-          : "not-tonight";
-
+  if (step === "revealed") {
     return (
       <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 gap-3">
-          {[
-            { player: firstPlayer, verdict: shown.first },
-            { player: secondPlayer, verdict: shown.second },
-          ].map((row) => (
-            <div key={row.player} className="rounded-lg bg-raised px-3 py-3 text-center">
-              <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-muted">
-                {displayName(names, row.player)}
-              </p>
-              <p className="mt-1 text-sm text-fg">
-                {CHOICES.find((choice) => choice.id === row.verdict)?.label}
-              </p>
-            </div>
-          ))}
-        </div>
-
-        <p className="text-center text-sm leading-relaxed text-muted">{OUTCOME[joint]}</p>
-
-        {game.current.followUp ? (
-          <p className="text-center text-sm leading-relaxed text-faint">{game.current.followUp}</p>
-        ) : null}
-
+        <p className="text-center text-sm leading-relaxed text-muted">
+          {game.ideaMatched
+            ? "You can both look now. You both said tonight, so a small version of it comes up next."
+            : "You can both look now. Not this one tonight, and nobody has to say why."}
+        </p>
         <Button size="xl" className="w-full" onClick={nextBeat}>
           Carry on
         </Button>
@@ -140,7 +106,7 @@ export function ExploreVerdictPanel() {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-center text-sm leading-relaxed text-muted">
-        {displayName(names, who)}, answer for yourself. Don&apos;t say it out loud.
+        {displayName(names, who)}, just you. Keep a straight face.
       </p>
       {/* Equal weight on purpose. Tonight is not the natural next step. */}
       <div className="grid grid-cols-3 gap-2">

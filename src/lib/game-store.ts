@@ -1,14 +1,12 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import {
-  CLOSE_CARDS,
+  CLOSE_ORDER,
+  CLOSE_TIER,
   COOLDOWN_EVERY,
-  MAX_EXPLORE_PER_NIGHT,
-  NEGOTIATION_CARD_ID,
-  TRUTH_RATIO,
+  STAY_CARDS,
   addressed,
   beatsFor,
-  byTier,
   draw,
   other,
   playable,
@@ -19,27 +17,39 @@ import {
   type PlayerId,
   type PromptCard,
   type Tier,
+  type TryVerdict,
 } from "@/lib/cards";
 import { excludedIds, useExclusions } from "@/lib/exclusions";
-import { gateFor, poolFor, surpriseFor, toySuppressed, type Mode } from "@/lib/modes";
+import {
+  MODE_RULES,
+  kindAt,
+  lastTier,
+  poolFor,
+  stageFor,
+  stepAt,
+  surpriseFor,
+  type Mode,
+} from "@/lib/modes";
 import { toysInHouse } from "@/lib/preferences";
 
 export type Screen = "home" | "setup" | "play" | "settings";
 
 /**
- * setup     walking the tier-0 cards, in order, before anything is dealt
- * choose    the player picks truth or dare
- * reveal    a card is face up, being played out one beat at a time
- * gratitude a tier transition; dealt, never chosen
- * explore   a tier transition; dealt, never chosen, ends in a joint verdict
- * cooldown  the landing between intense tier-3 cards; dealt, never swapped
- * close     tier 4, landing the night
- * over      done
+ * setup      the tier-0 cards, in order, before anything is dealt
+ * choose     waiting for a draw (or for truth or dare, where players pick)
+ * reveal     a card is face up, played one beat at a time
+ * checkpoint a stage is done: go deeper, stay, or land
+ * gratitude  dealt on the way into a stage
+ * explore    a yes/no idea on the way into a stage, answered privately
+ * cooldown   a breather inside the last stage
+ * close      landing the night
+ * over       done
  */
 export type Phase =
   | "setup"
   | "choose"
   | "reveal"
+  | "checkpoint"
   | "gratitude"
   | "explore"
   | "cooldown"
@@ -52,7 +62,7 @@ export type HistoryEntry = {
   tier: Tier;
   cardId: string;
   text: string;
-  action: "played" | "swapped";
+  action: "played" | "swapped" | "passed";
 };
 
 export type GameState = {
@@ -69,26 +79,22 @@ export type GameState = {
   current: PromptCard | null;
   /** Index into `beatsFor(current, turn)`. */
   beat: number;
-  /** A swap already happened on this card; the replacement is not swappable. */
+  /** One swap per card. After that, pass is still there. */
   swapUsed: boolean;
-  /** Cards played at the current tier. Rule 2 gates on this. */
+  /** Cards played in this stage. Swaps and passes do not count. */
   playedInTier: number;
-  /** Truths dealt at the current tier. Drives the ratio in surprise modes. */
-  truthsAtTier: number;
-  /** Explore cards dealt this night. Capped at MAX_EXPLORE_PER_NIGHT. */
-  exploreDealt: number;
-  /** Both verdicts are in on the explore card currently face up. */
-  exploreResolved: boolean;
-  /**
-   * A joint "tonight" verdict, waiting for tier 3. Carries the text of the
-   * explore card that produced it so the negotiation dare knows what it is
-   * negotiating. Discarded with the game — a "tonight" is consent for tonight.
-   */
-  pendingTonight: { sourceText: string } | null;
-  /** Set while the negotiation dare is face up, so it can show its subject. */
-  tonightSource: string | null;
-  /** Where a cooldown hands back to: the player, or the close. */
-  afterCooldown: "turn" | "close";
+  /** How many this stage runs to. Grows when they choose to stay. */
+  stageTarget: number;
+  /** Ideas offered on the way into this stage. */
+  ideasDealt: number;
+  /** The joint outcome of the idea face up, once both answers are in. */
+  ideaMatched: boolean | null;
+  /** Starters waiting for the stage to open, one per match. */
+  starters: PromptCard[];
+  undressed: boolean;
+  photoTaken: boolean;
+  /** Where a breather hands back to. */
+  afterCooldown: "turn" | "end";
   history: HistoryEntry[];
 };
 
@@ -103,37 +109,32 @@ type GameStore = {
   startGame: (mode: Mode) => void;
   advanceSetup: () => void;
   pickKind: (kind: CardKind) => "ok" | "empty";
-  /** Surprise modes: the engine picks the kind against TRUTH_RATIO. */
   drawNext: () => "ok" | "empty";
   nextBeat: () => void;
   swapCard: () => "ok" | "used" | "unavailable";
-  /** Both verdicts at once. Order is turn-player first, partner second. */
+  passCard: () => void;
+  resolveTry: (verdict: TryVerdict) => void;
   resolveExplore: (mine: ExploreVerdict, theirs: ExploreVerdict) => void;
-  /** Anything ambiguous — backgrounding, dismissal — resolves to not-tonight. */
+  /** Backgrounding mid-answer counts as not tonight. */
   abandonExplore: () => void;
+  goDeeper: () => void;
+  stayHere: () => void;
+  /** End from anywhere in play. Lands first; ending again skips the landing. */
   endGame: () => void;
   leaveGame: () => void;
 };
 
-const SAVE_VERSION = 3;
+const SAVE_VERSION = 4;
 
 function freshGame(mode: Mode): GameState {
-  // A NOT FOR ME card is gone before the night starts, in every mode. The toy
-  // flag takes out one side or the other of the same pair: with nothing in the
-  // house the dares are duds, and with something in it the question is answered.
   const excluded = excludedIds();
-  const suppressed = toySuppressed(toysInHouse());
-  const cards = poolFor(mode).filter(
-    (card) => !excluded.has(card.id) && !suppressed.has(card.id),
-  );
-  const tiers = byTier(cards);
-  const setupQueue = tiers[0].map((card) => card.id);
-  const first = cards.find((card) => card.id === setupQueue[0]) ?? null;
+  const cards = poolFor(mode, toysInHouse()).filter((card) => !excluded.has(card.id));
+  const setupQueue = cards.filter((card) => card.tier === 0).map((card) => card.id);
 
   return {
     mode,
-    phase: setupQueue.length ? "setup" : "choose",
-    tier: setupQueue.length ? 0 : 1,
+    phase: "setup",
+    tier: 0,
     turn: Math.random() < 0.5 ? "him" : "her",
     cards,
     remainingIds: cards.filter((card) => card.tier !== 0).map((card) => card.id),
@@ -141,458 +142,378 @@ function freshGame(mode: Mode): GameState {
     setupIndex: 0,
     closeQueue: [],
     closeIndex: 0,
-    current: first,
+    current: cards.find((card) => card.id === setupQueue[0]) ?? null,
     beat: 0,
     swapUsed: false,
     playedInTier: 0,
-    truthsAtTier: 0,
-    exploreDealt: 0,
-    exploreResolved: false,
-    pendingTonight: null,
-    tonightSource: null,
+    stageTarget: stageFor(mode, 1)?.length ?? 0,
+    ideasDealt: 0,
+    ideaMatched: null,
+    starters: [],
+    undressed: false,
+    photoTaken: false,
     afterCooldown: "turn",
     history: [],
   };
 }
 
-function entryFor(card: PromptCard, player: PlayerId): HistoryEntry {
+function entryFor(
+  card: PromptCard,
+  player: PlayerId,
+  action: HistoryEntry["action"] = "played",
+): HistoryEntry {
+  return { player, kind: card.kind, tier: card.tier, cardId: card.id, text: card.text, action };
+}
+
+const without = (game: GameState, id: string) => game.remainingIds.filter((item) => item !== id);
+
+function optsFor(game: GameState, kind: CardKind, player: PlayerId = game.turn) {
   return {
+    tier: game.tier,
+    kind,
     player,
-    kind: card.kind,
-    tier: card.tier,
-    cardId: card.id,
-    text: card.text,
-    action: "played",
+    undressed: game.undressed,
+    lastSlot: game.playedInTier === game.stageTarget - 1,
+    step: stepAt(stageFor(game.mode, game.tier), game.playedInTier),
   };
 }
 
-/**
- * Which kind a surprise draw deals next.
- *
- * A deterministic counter, not a per-draw coin flip: a random one-in-three
- * will happily produce a tier with no truths at all, which is the exact
- * failure the ratio exists to prevent. At a gate of 6 this yields 2 truths and
- * 4 dares, and it resets at every tier boundary.
- *
- * If the wanted kind has run dry at this tier, deal the other and say so.
- * Never stall, and never skip the gate count.
- */
-function surpriseKind(game: GameState): CardKind {
-  const has = (kind: CardKind) =>
-    playable(game.cards, game.remainingIds, { tier: game.tier, kind, player: game.turn }).length >
-    0;
-
-  const target = Math.floor(game.playedInTier * TRUTH_RATIO) + 1;
-  const wanted: CardKind = game.truthsAtTier < target ? "truth" : "dare";
-  if (has(wanted)) return wanted;
-
-  const fallback: CardKind = wanted === "truth" ? "dare" : "truth";
-  if (has(fallback)) {
-    console.warn(
-      `[between-us] tier ${game.tier}: no ${wanted} left for ${game.turn}, dealt a ${fallback}. A pool is under the gate.`,
-    );
-    return fallback;
-  }
-  return wanted;
+/** What could be dealt right now, by the same rules the draw uses. */
+export function available(game: GameState, kind: CardKind, player: PlayerId = game.turn) {
+  return playable(game.cards, game.remainingIds, optsFor(game, kind, player));
 }
 
-/** Nothing left to choose from at this tier, for either player. */
-function tierExhausted(game: GameState): boolean {
-  for (const kind of ["truth", "dare"] as const) {
-    for (const player of ["him", "her"] as const) {
-      if (playable(game.cards, game.remainingIds, { tier: game.tier, kind, player }).length) {
-        return false;
-      }
-    }
-  }
-  return true;
+const PLAYED_KINDS: CardKind[] = ["dare", "truth", "try"];
+
+/** Which kind this slot deals, or another if that one has run out. */
+function slotKind(game: GameState): CardKind | null {
+  const stage = stageFor(game.mode, game.tier);
+  if (!stage) return null;
+  const wanted = kindAt(stage, game.playedInTier);
+  return [wanted, ...PLAYED_KINDS].find((kind) => available(game, kind).length) ?? null;
 }
 
-/**
- * Back to the player. A joint "tonight" jumps the queue once tier 3 is
- * reached; everything else is an ordinary truth-or-dare pick.
- */
+/** Hand over to the next player, dealing a waiting starter first. */
 function nextTurn(game: GameState): GameState {
-  const base: GameState = { ...game, beat: 0, swapUsed: false, exploreResolved: false };
+  const base: GameState = { ...game, beat: 0, swapUsed: false, ideaMatched: null };
+  const [starter, ...starters] = game.starters;
+  if (starter) return { ...base, phase: "reveal", current: starter, swapUsed: true, starters };
 
-  if (game.pendingTonight && game.tier === 3) {
-    const card = game.cards.find((item) => item.id === NEGOTIATION_CARD_ID);
-    if (card && game.remainingIds.includes(card.id)) {
-      return {
-        ...base,
-        phase: "reveal",
-        current: card,
-        pendingTonight: null,
-        tonightSource: game.pendingTonight.sourceText,
-      };
-    }
+  // Passing can empty a player's pool. Give the turn to the other one, and end
+  // the stage only when neither has anything left.
+  if (!PLAYED_KINDS.some((kind) => available(base, kind).length)) {
+    const partner = { ...base, turn: other(base.turn) };
+    if (!PLAYED_KINDS.some((kind) => available(partner, kind).length)) return stageDone(base);
+    return { ...partner, phase: "choose", current: null };
   }
-  return { ...base, phase: "choose", current: null, tonightSource: null };
+  return { ...base, phase: "choose", current: null };
 }
 
-/**
- * Explore cards ride the same slot as gratitude: a tier crossing, before the
- * first card of the new tier. Two per night, and never at tier 1 (too early
- * for the conversation to be real) or tier 4 (the close covers this ground).
- *
- * The card's own tier is not matched against the current tier. Every explore
- * card is authored at tier 2 so that the composition table puts it in Heat's
- * tier-2 slice; the constraint that matters is when in the night it lands.
- */
-function dealExplore(game: GameState): GameState | null {
-  if (game.tier < 2 || game.tier > 3) return null;
-  if (game.exploreDealt >= MAX_EXPLORE_PER_NIGHT) return null;
-
-  const remaining = new Set(game.remainingIds);
-  const [card] = shuffle(
-    game.cards.filter((item) => item.kind === "explore" && remaining.has(item.id)),
+function dealIdea(game: GameState): GameState | null {
+  const limit = stageFor(game.mode, game.tier)?.ideas ?? 0;
+  if (game.ideasDealt >= limit || game.starters.length) return null;
+  const ideas = shuffle(
+    game.cards.filter((item) => item.kind === "explore" && game.remainingIds.includes(item.id)),
   );
+  // Alternate comfortable and stretch, starting on either, so a run of ideas
+  // never feels all safe or all far out.
+  const wantEdge =
+    game.phase === "explore" && game.current ? !game.current.edge : Math.random() < 0.5;
+  const card = ideas.find((item) => Boolean(item.edge) === wantEdge) ?? ideas[0];
   if (!card) return null;
-
   return {
     ...game,
     phase: "explore",
     current: card,
-    exploreDealt: game.exploreDealt + 1,
-    exploreResolved: false,
-    remainingIds: game.remainingIds.filter((id) => id !== card.id),
+    ideasDealt: game.ideasDealt + 1,
+    ideaMatched: null,
+    // Gone for the night whatever the answer, so it can't come round twice.
+    remainingIds: without(game, card.id),
     beat: 0,
-    swapUsed: false,
   };
 }
 
-/**
- * Cooldown cards land inside tier 3, never at a pick and never swappable:
- * one after every COOLDOWN_EVERY cards, and one on the way out of the tier.
- * They are the landing between intense cards, not the end of the night — the
- * tier-4 close still runs separately after them.
- */
-function dealCooldown(game: GameState, then: "turn" | "close"): GameState | null {
-  const remaining = new Set(game.remainingIds);
+function dealCooldown(game: GameState, then: "turn" | "end"): GameState | null {
   const [card] = shuffle(
     game.cards.filter(
-      (item) => item.kind === "cooldown" && remaining.has(item.id) && addressed(item, game.turn),
+      (item) =>
+        item.kind === "cooldown" &&
+        game.remainingIds.includes(item.id) &&
+        addressed(item, game.turn),
     ),
   );
   if (!card) return null;
-
   return {
     ...game,
     phase: "cooldown",
     current: card,
     afterCooldown: then,
-    remainingIds: game.remainingIds.filter((id) => id !== card.id),
+    remainingIds: without(game, card.id),
     beat: 0,
-    swapUsed: false,
   };
 }
 
-/** Tier crossing: gratitude, then explore, then back to the player. */
-function afterGratitude(game: GameState): GameState {
-  return dealExplore(game) ?? nextTurn(game);
-}
-
-/**
- * Tier 4. Close cards are dealt in author order rather than shuffled — the
- * point is to land the night, and landing has a shape.
- */
-function enterClose(game: GameState): GameState {
-  const closeQueue = game.cards
-    .filter((card) => card.tier === 4 && card.kind === "close")
-    .slice(0, CLOSE_CARDS)
-    .map((card) => card.id);
-
-  if (!closeQueue.length) return { ...game, phase: "over", current: null };
-
+/** One card per slot, in order: body first, thanks last. */
+function enterClose(game: GameState, endedEarly = false): GameState {
+  const closeQueue = CLOSE_ORDER.flatMap((slot) => {
+    if (slot === "photos" && !game.photoTaken) return [];
+    if (slot === "stop" && !(endedEarly && game.undressed)) return [];
+    const [card] = shuffle(
+      game.cards.filter((item) => item.kind === "close" && item.slot === slot),
+    );
+    return card ? [card.id] : [];
+  });
   const first = game.cards.find((card) => card.id === closeQueue[0]) ?? null;
   return {
     ...game,
-    tier: 4,
-    phase: "close",
+    tier: CLOSE_TIER,
+    phase: first ? "close" : "over",
     closeQueue,
     closeIndex: 0,
     current: first,
     beat: 0,
-    swapUsed: false,
+    starters: [],
   };
 }
 
-/**
- * Cross into the next tier. A gratitude card lands on the transition — dealt,
- * never chosen, because it is the one card people skip when given the option.
- * Preferring the entered tier's own gratitude card and falling back to any
- * remaining one keeps the beat even when a mode's tier slice has none.
- */
 function enterTier(game: GameState, tier: Tier): GameState {
-  const remaining = new Set(game.remainingIds);
-  const gratitude =
-    game.cards.find(
-      (card) => card.kind === "gratitude" && card.tier === tier && remaining.has(card.id),
-    ) ?? game.cards.find((card) => card.kind === "gratitude" && remaining.has(card.id));
-
   const base: GameState = {
     ...game,
     tier,
     playedInTier: 0,
-    truthsAtTier: 0,
+    stageTarget: stageFor(game.mode, tier)?.length ?? 0,
+    ideasDealt: 0,
     beat: 0,
     swapUsed: false,
   };
-
-  if (!gratitude) return afterGratitude(base);
-
-  return {
-    ...base,
-    phase: "gratitude",
-    current: gratitude,
-    remainingIds: base.remainingIds.filter((id) => id !== gratitude.id),
-  };
+  // Gratitude looks back, so it comes from the stage just finished.
+  const [thanks] = shuffle(
+    game.cards.filter(
+      (card) =>
+        card.kind === "gratitude" &&
+        card.tier === tier - 1 &&
+        game.remainingIds.includes(card.id),
+    ),
+  );
+  if (!thanks) return dealIdea(base) ?? nextTurn(base);
+  return { ...base, phase: "gratitude", current: thanks, remainingIds: without(base, thanks.id) };
 }
 
-/** Where the game goes once a card is finished. Rule 2 and rule 5 live here. */
-function advance(game: GameState): GameState {
-  const gateMet = game.playedInTier >= gateFor(game.mode);
-  const dryTier = tierExhausted(game);
+function stageDone(game: GameState): GameState {
+  if (MODE_RULES[game.mode].checkpoints) return { ...game, phase: "checkpoint", current: null };
+  return leaveStage(game);
+}
 
-  if (game.tier >= 3 && (gateMet || dryTier)) {
-    return dealCooldown(game, "close") ?? enterClose(game);
-  }
-  if (game.tier < 3 && (gateMet || dryTier)) return enterTier(game, (game.tier + 1) as Tier);
+function leaveStage(game: GameState): GameState {
+  if (game.tier >= lastTier(game.mode)) return dealCooldown(game, "end") ?? enterClose(game);
+  return enterTier(game, (game.tier + 1) as Tier);
+}
 
-  if (game.tier === 3 && game.playedInTier > 0 && game.playedInTier % COOLDOWN_EVERY === 0) {
-    const cooled = dealCooldown(game, "turn");
+/** A card has been played through. */
+function finishCard(game: GameState, card: PromptCard): GameState {
+  const isStarter = card.kind === "explore";
+  const next: GameState = {
+    ...game,
+    remainingIds: without(game, card.id),
+    // A starter is a bonus: it takes no slot and no turn.
+    playedInTier: game.playedInTier + (isStarter ? 0 : 1),
+    turn: isStarter ? game.turn : other(game.turn),
+    undressed: game.undressed || Boolean(card.strips),
+    photoTaken: game.photoTaken || Boolean(card.photo),
+    history: [...game.history, entryFor(card, game.turn)],
+  };
+  if (next.playedInTier >= next.stageTarget) return stageDone(next);
+  if (
+    !isStarter &&
+    next.tier === lastTier(next.mode) &&
+    next.playedInTier % COOLDOWN_EVERY === 0
+  ) {
+    const cooled = dealCooldown(next, "turn");
     if (cooled) return cooled;
   }
-  return nextTurn(game);
+  return nextTurn(next);
 }
 
 export const useGameStore = create<GameStore>()(
   persist(
-    (set, get) => ({
-      hydrated: false,
-      screen: "home",
-      names: { him: "Him", her: "Her" },
-      game: null,
-
-      setHydrated: (value) => set({ hydrated: value }),
-      setScreen: (screen) => set({ screen }),
-      setName: (player, name) =>
-        set((state) => ({ names: { ...state.names, [player]: name.slice(0, 18) } })),
-
-      startGame: (mode) => set({ game: freshGame(mode), screen: "setup" }),
-
-      advanceSetup: () => {
+    (set, get) => {
+      const deal = (kind: CardKind | null): "ok" | "empty" => {
         const game = get().game;
-        if (!game || game.phase !== "setup") return;
-        const nextIndex = game.setupIndex + 1;
-
-        if (nextIndex >= game.setupQueue.length) {
-          set({
-            game: { ...game, phase: "choose", tier: 1, setupIndex: nextIndex, current: null },
-            screen: "play",
-          });
-          return;
-        }
-
-        const next = game.cards.find((card) => card.id === game.setupQueue[nextIndex]) ?? null;
-        set({ game: { ...game, setupIndex: nextIndex, current: next } });
-      },
-
-      pickKind: (kind) => {
-        const game = get().game;
-        if (!game || game.phase !== "choose") return "empty";
-        const card = draw(game.cards, game.remainingIds, {
-          tier: game.tier,
-          kind,
-          player: game.turn,
-        });
+        if (!game || game.phase !== "choose" || !kind) return "empty";
+        const card = draw(game.cards, game.remainingIds, optsFor(game, kind));
         if (!card) return "empty";
         set({ game: { ...game, phase: "reveal", current: card, beat: 0, swapUsed: false } });
         return "ok";
-      },
+      };
 
-      drawNext: () => {
-        const game = get().game;
-        if (!game || game.phase !== "choose") return "empty";
-        if (!surpriseFor(game.mode)) return "empty";
+      return {
+        hydrated: false,
+        screen: "home",
+        names: { him: "Him", her: "Her" },
+        game: null,
 
-        const kind = surpriseKind(game);
-        const card = draw(game.cards, game.remainingIds, {
-          tier: game.tier,
-          kind,
-          player: game.turn,
-        });
-        if (!card) return "empty";
+        setHydrated: (value) => set({ hydrated: value }),
+        setScreen: (screen) => set({ screen }),
+        setName: (player, name) =>
+          set((state) => ({ names: { ...state.names, [player]: name.slice(0, 18) } })),
 
-        set({
-          game: {
-            ...game,
-            phase: "reveal",
-            current: card,
-            beat: 0,
-            swapUsed: false,
-            truthsAtTier: game.truthsAtTier + (card.kind === "truth" ? 1 : 0),
-          },
-        });
-        return "ok";
-      },
+        startGame: (mode) => set({ game: freshGame(mode), screen: "setup" }),
 
-      /**
-       * Three rules, in priority order: NOT FOR ME is unilateral and permanent;
-       * TONIGHT needs both; anything else is NOT TONIGHT, which returns the
-       * card to the pool and leaves no trace.
-       *
-       * Explore cards never enter the history. An exclusion the app counts or
-       * summarises is not an exclusion, and the cheapest way to guarantee that
-       * is to never write the card down at all.
-       */
-      resolveExplore: (mine, theirs) => {
-        const game = get().game;
-        if (!game?.current || game.phase !== "explore" || game.exploreResolved) return;
-        const card = game.current;
-
-        if (mine === "not-for-me" || theirs === "not-for-me") {
-          useExclusions.getState().exclude(card.id);
-          set({ game: { ...game, exploreResolved: true } });
-          return;
-        }
-
-        if (mine === "tonight" && theirs === "tonight") {
-          set({
-            game: { ...game, exploreResolved: true, pendingTonight: { sourceText: card.text } },
-          });
-          return;
-        }
-
-        set({
-          game: {
-            ...game,
-            exploreResolved: true,
-            remainingIds: [...game.remainingIds, card.id],
-          },
-        });
-      },
-
-      abandonExplore: () => {
-        const game = get().game;
-        if (!game?.current || game.phase !== "explore" || game.exploreResolved) return;
-        set({
-          game: nextTurn({
-            ...game,
-            remainingIds: [...game.remainingIds, game.current.id],
-          }),
-        });
-      },
-
-      nextBeat: () => {
-        const game = get().game;
-        if (!game?.current) return;
-        const card = game.current;
-
-        if (game.phase === "gratitude") {
-          set({
-            game: afterGratitude({
-              ...game,
-              history: [...game.history, entryFor(card, game.turn)],
-            }),
-          });
-          return;
-        }
-
-        if (game.phase === "explore") {
-          if (!game.exploreResolved) return;
-          set({ game: nextTurn(game) });
-          return;
-        }
-
-        if (game.phase === "cooldown") {
-          const cooled = { ...game, history: [...game.history, entryFor(card, game.turn)] };
-          set({ game: cooled.afterCooldown === "close" ? enterClose(cooled) : nextTurn(cooled) });
-          return;
-        }
-
-        if (game.phase === "close") {
-          const history = [...game.history, entryFor(card, game.turn)];
-          const nextIndex = game.closeIndex + 1;
-          if (nextIndex >= game.closeQueue.length) {
-            set({ game: { ...game, phase: "over", current: null, history } });
+        advanceSetup: () => {
+          const game = get().game;
+          if (!game || game.phase !== "setup") return;
+          const setupIndex = game.setupIndex + 1;
+          if (setupIndex >= game.setupQueue.length) {
+            set({
+              game: { ...game, phase: "choose", tier: 1, setupIndex, current: null },
+              screen: "play",
+            });
             return;
           }
-          const next = game.cards.find((item) => item.id === game.closeQueue[nextIndex]) ?? null;
-          set({ game: { ...game, closeIndex: nextIndex, current: next, history } });
-          return;
-        }
+          const current =
+            game.cards.find((card) => card.id === game.setupQueue[setupIndex]) ?? null;
+          set({ game: { ...game, setupIndex, current } });
+        },
 
-        if (game.phase !== "reveal") return;
+        pickKind: (kind) => deal(kind),
+        drawNext: () => {
+          const game = get().game;
+          if (!game || !surpriseFor(game.mode)) return "empty";
+          return deal(slotKind(game));
+        },
 
-        const beats = beatsFor(card, game.turn);
-        if (game.beat + 1 < beats.length) {
-          set({ game: { ...game, beat: game.beat + 1 } });
-          return;
-        }
+        nextBeat: () => {
+          const game = get().game;
+          if (!game) return;
+          const card = game.current;
+          if (!card) return;
+          const logged = { ...game, history: [...game.history, entryFor(card, game.turn)] };
 
-        set({
-          game: advance({
-            ...game,
-            remainingIds: game.remainingIds.filter((id) => id !== card.id),
-            playedInTier: game.playedInTier + 1,
-            turn: other(game.turn),
-            history: [...game.history, entryFor(card, game.turn)],
-          }),
-        });
-      },
+          if (game.phase === "gratitude") {
+            set({ game: dealIdea(logged) ?? nextTurn(logged) });
+          } else if (game.phase === "explore") {
+            if (game.ideaMatched === null) return;
+            set({ game: dealIdea(game) ?? nextTurn(game) });
+          } else if (game.phase === "cooldown") {
+            set({ game: game.afterCooldown === "end" ? enterClose(logged) : nextTurn(logged) });
+          } else if (game.phase === "close") {
+            const closeIndex = game.closeIndex + 1;
+            const next = game.cards.find((item) => item.id === game.closeQueue[closeIndex]);
+            set({
+              game: next
+                ? { ...logged, closeIndex, current: next }
+                : { ...logged, phase: "over", current: null },
+            });
+          } else if (game.phase === "reveal") {
+            if (game.beat + 1 < beatsFor(card, game.turn).length) {
+              set({ game: { ...game, beat: game.beat + 1 } });
+            } else if (card.kind !== "try") {
+              set({ game: finishCard(game, card) });
+            }
+          }
+        },
 
-      /**
-       * Rule 4, with one guard the rule does not state: the replacement is not
-       * itself swappable. A swap costs nothing and does not advance the ramp,
-       * so without a cap a player can idle at a tier indefinitely — the same
-       * failure the tier floor exists to prevent, arriving from the other side.
-       */
-      swapCard: () => {
-        const game = get().game;
-        if (!game?.current || game.phase !== "reveal") return "unavailable";
-        if (game.swapUsed || game.beat > 0) return "used";
-        const card = game.current;
+        /** The one receiving decides. A no removes the card for good. */
+        resolveTry: (verdict) => {
+          const game = get().game;
+          if (!game?.current || game.phase !== "reveal" || game.current.kind !== "try") return;
+          if (verdict === "not-for-me") useExclusions.getState().exclude(game.current.id);
+          set({ game: finishCard(game, game.current) });
+        },
 
-        const replacement = draw(game.cards, game.remainingIds, {
-          tier: game.tier,
-          kind: card.kind,
-          player: game.turn,
-          exclude: card.id,
-        });
-        if (!replacement) return "unavailable";
+        swapCard: () => {
+          const game = get().game;
+          if (!game?.current || game.phase !== "reveal") return "unavailable";
+          if (game.swapUsed || game.beat > 0) return "used";
+          const card = game.current;
+          const replacement = draw(game.cards, game.remainingIds, {
+            ...optsFor(game, card.kind),
+            exclude: card.id,
+          });
+          if (!replacement) return "unavailable";
+          set({
+            game: {
+              ...game,
+              remainingIds: without(game, card.id),
+              current: replacement,
+              swapUsed: true,
+              history: [...game.history, entryFor(card, game.turn, "swapped")],
+            },
+          });
+          return "ok";
+        },
 
-        set({
-          game: {
-            ...game,
-            remainingIds: game.remainingIds.filter((id) => id !== card.id),
-            current: replacement,
-            beat: 0,
-            swapUsed: true,
-            history: [
-              ...game.history,
-              { ...entryFor(card, game.turn), action: "swapped" as const },
-            ],
-          },
-        });
-        return "ok";
-      },
+        /** Same player draws again. Passing never moves the night deeper. */
+        passCard: () => {
+          const game = get().game;
+          if (!game?.current || game.phase !== "reveal") return;
+          set({
+            game: nextTurn({
+              ...game,
+              remainingIds: without(game, game.current.id),
+              history: [...game.history, entryFor(game.current, game.turn, "passed")],
+            }),
+          });
+        },
 
-      endGame: () => {
-        const game = get().game;
-        if (!game) return;
-        set({ game: { ...game, phase: "over", current: null } });
-      },
-      leaveGame: () => set({ screen: "home" }),
-    }),
+        resolveExplore: (mine, theirs) => {
+          const game = get().game;
+          if (!game?.current || game.phase !== "explore" || game.ideaMatched !== null) return;
+          const card = game.current;
+          if (mine === "not-for-me" || theirs === "not-for-me") {
+            useExclusions.getState().exclude(card.id);
+          }
+          const matched = mine === "tonight" && theirs === "tonight";
+          set({
+            game: {
+              ...game,
+              ideaMatched: matched,
+              starters: matched
+                ? [...game.starters, { ...card, text: card.starter ?? card.text }]
+                : game.starters,
+            },
+          });
+        },
+
+        abandonExplore: () => {
+          const game = get().game;
+          if (!game || game.phase !== "explore" || game.ideaMatched !== null) return;
+          set({ game: nextTurn(game) });
+        },
+
+        goDeeper: () => {
+          const game = get().game;
+          if (game?.phase === "checkpoint") set({ game: leaveStage(game) });
+        },
+
+        stayHere: () => {
+          const game = get().game;
+          if (game?.phase !== "checkpoint") return;
+          set({ game: nextTurn({ ...game, stageTarget: game.playedInTier + STAY_CARDS }) });
+        },
+
+        endGame: () => {
+          const game = get().game;
+          if (!game || game.phase === "over") return;
+          set({
+            game:
+              game.phase === "close"
+                ? { ...game, phase: "over", current: null }
+                : enterClose(game, game.phase !== "checkpoint"),
+          });
+        },
+        leaveGame: () => set({ screen: "home" }),
+      };
+    },
     {
       name: "between-us-v3",
       version: SAVE_VERSION,
-      partialize: (state) => ({
-        names: state.names,
-        game: state.game,
-        screen: state.screen === "home" ? "home" : state.screen,
-      }),
+      // Older nights don't fit the new rules. Keep the names, drop the night.
+      migrate: (saved) => {
+        const names = (saved as { names?: Record<PlayerId, string> } | null)?.names;
+        return { names: names ?? { him: "Him", her: "Her" }, game: null, screen: "home" } as never;
+      },
+      partialize: (state) => ({ names: state.names, game: state.game, screen: state.screen }),
       onRehydrateStorage: () => (state) => {
         state?.setHydrated(true);
       },
@@ -600,7 +521,6 @@ export const useGameStore = create<GameStore>()(
   ),
 );
 
-/** The beats of the card currently face up, or an empty list. */
 export function currentBeats(game: GameState | null): Beat[] {
   if (!game?.current || game.phase !== "reveal") return [];
   return beatsFor(game.current, game.turn);

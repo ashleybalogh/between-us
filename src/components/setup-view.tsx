@@ -46,8 +46,7 @@ function ModeChoice({ onPick }: { onPick: (mode: Mode) => void }) {
       </div>
 
       <p className="pb-2 text-center text-sm leading-relaxed text-faint">
-        Connection ending in Heat is a good night. Heat is not the upgrade. It skips the part most
-        couples actually need.
+        Not sure? Start with the whole way. You can stop at any stage and it still counts.
       </p>
 
       <Button variant="ghost" size="md" className="w-full" onClick={() => setScreen("home")}>
