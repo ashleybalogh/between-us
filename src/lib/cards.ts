@@ -186,8 +186,8 @@ export function beatsFor(card: PromptCard, turn: PlayerId): Beat[] {
   const partner = other(turn);
   if (card.kind === "try") {
     return [
-      { speaker: turn, instruction: "Ask first. If it's a yes, try it for about a minute." },
-      { speaker: partner, instruction: "You felt it, so you decide." },
+      { speaker: turn, instruction: "Ask if they're up for it. If yes, try it for about a minute." },
+      { speaker: partner, instruction: "Did you like it?" },
     ];
   }
   if (card.kind !== "truth") {

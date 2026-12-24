@@ -54,7 +54,7 @@ export const MODE_RULES: Record<Mode, ModeRules> = {
     stages: [
       { tier: 1, name: "Know me", line: "Easy talk, light touch.", length: 4, pattern: "TTDD" },
       { tier: 2, name: "Trust me", line: "Honest talk, slower touch.", length: 6, pattern: "TTDTTD", steps: "111222" },
-      { tier: 3, name: "Want me", line: "Say what you want. Take your time with it.", length: 6, pattern: "TDDTDD" },
+      { tier: 3, name: "Want me", line: "Say what you want. Take your time with it.", length: 6, pattern: "TDDTDD", steps: "111222" },
       { tier: 4, name: "Stretch", line: "Try something for a minute. Keep what you like.", length: 8, pattern: "XXTDXXDD", steps: "11223333", ideas: 3 },
     ],
     pool: [...ARC_DECK, ...sharedIdeas],

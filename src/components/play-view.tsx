@@ -50,10 +50,10 @@ function TierRail({ tier, played, target, mode }: { tier: Tier; played: number; 
   );
 }
 
-const TRY_CHOICES: { id: TryVerdict; label: string }[] = [
-  { id: "more", label: "More of that" },
-  { id: "another-time", label: "Another time" },
-  { id: "not-for-me", label: "Not for me" },
+const TRY_CHOICES: { id: TryVerdict; label: string; detail: string }[] = [
+  { id: "more", label: "Yes, keep going", detail: "Stay with it as long as you like" },
+  { id: "another-time", label: "Nice, next card", detail: "It can come up another night" },
+  { id: "not-for-me", label: "Not for me", detail: "This card never comes up again" },
 ];
 
 function KindButton({
@@ -153,7 +153,9 @@ export function PlayView() {
         ? "Check in"
       : game.phase === "close"
         ? "Together"
-        : displayName(names, speaker);
+        : judging && game.current?.audience === "both"
+          ? "Both of you"
+          : displayName(names, speaker);
 
   function onDraw() {
     const result = drawNext();
@@ -199,7 +201,7 @@ export function PlayView() {
           <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-muted">
             {game.phase === "over"
               ? "That's the night"
-              : game.phase === "choose" || game.phase === "reveal"
+              : game.phase === "choose" || (game.phase === "reveal" && !judging)
                 ? `${possess(names, game.turn)} turn`
                 : ""}
           </p>
@@ -246,7 +248,13 @@ export function PlayView() {
                 {game.phase === "close" && "Landing it."}
                 {game.phase === "reveal" &&
                   (note ??
-                    (enjoying ? "Stay with it as long as you both like." : beat?.instruction))}
+                    (enjoying
+                      ? "Stay with it as long as you both like."
+                      : judging
+                        ? game.current?.audience === "both"
+                          ? "Did you like that?"
+                          : `${displayName(names, game.turn)} just tried that with you. Did you like it?`
+                        : beat?.instruction))}
               </p>
 
               <div className="flex flex-1 flex-col items-center justify-center gap-4 py-6">
@@ -282,16 +290,17 @@ export function PlayView() {
         ) : null}
 
         {judging && !enjoying ? (
-          <div className="grid grid-cols-3 gap-2">
+          <div className="flex flex-col gap-2">
             {TRY_CHOICES.map((choice) => (
               <Button
                 key={choice.id}
                 size="lg"
-                variant="outline"
-                className="h-16 whitespace-normal px-2 text-sm leading-tight"
+                variant={choice.id === "more" ? "solid" : "outline"}
+                className="h-auto min-h-14 w-full flex-col gap-0.5 whitespace-normal py-2.5"
                 onClick={() => (choice.id === "more" ? setEnjoying(true) : resolveTry(choice.id))}
               >
-                {choice.label}
+                <span>{choice.label}</span>
+                <span className="text-xs font-normal opacity-70">{choice.detail}</span>
               </Button>
             ))}
           </div>
@@ -306,7 +315,7 @@ export function PlayView() {
         {game.phase === "reveal" && !judging ? (
           <div className="flex flex-col gap-3">
             <Button size="lg" className="w-full" onClick={onNext}>
-              {lastBeat ? "Done" : "Next"}
+              {game.current?.kind === "try" ? "We tried it" : lastBeat ? "Done" : "Next"}
             </Button>
             <div className="flex gap-3">
               {game.beat === 0 && !game.swapUsed ? (
