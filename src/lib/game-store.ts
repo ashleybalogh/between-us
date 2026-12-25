@@ -124,7 +124,7 @@ type GameStore = {
   leaveGame: () => void;
 };
 
-const SAVE_VERSION = 4;
+const SAVE_VERSION = 5;
 
 function freshGame(mode: Mode): GameState {
   const excluded = excludedIds();

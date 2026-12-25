@@ -217,7 +217,6 @@ const RAW: RawCard[] = [
   { kind: "try", audience: "him", tier: 4, text: "Slide two fingers over her lips and let her decide what to do with them." },
   { kind: "try", audience: "him", tier: 4, text: "Use the edge of your teeth on the inside of her thigh. Barely, then a little more, then a kiss." },
   { kind: "try", audience: "him", tier: 4, step: 2, text: "Pin her hips to the bed with both hands while you use your mouth. She tries to move. You don't let her." },
-  { kind: "try", audience: "him", tier: 4, step: 3, text: "Run one wet fingertip around her back entrance. Outside only, light circles. Stop the second she says so, and wash that hand before it goes anywhere else." },
   { kind: "try", audience: "him", tier: 4, text: "Talk to her in your lowest voice about what you're about to do. Use the filthiest words you'd normally edit out." },
   { kind: "try", audience: "him", tier: 4, step: 3, text: "Bring her knees together and take her like that, from behind, slowly." },
   { kind: "try", audience: "her", tier: 4, step: 2, text: "Hold a fistful of his hair and steer his mouth where you want it." },
@@ -419,10 +418,6 @@ const RAW: RawCard[] = [
     starter: "Hands only tonight, with something soft you can undo in one pull. Five minutes. Never leave them alone tied up.",
   },
   {
-    kind: "explore", audience: "both", tier: 4, edge: true, text: "Touch around the back door. His, hers, or both.",
-    starter: "Decide whose turn it is. One fingertip, plenty of lube, outside only, while something else that feels good is happening. That's all it is tonight.",
-  },
-  {
     kind: "explore", audience: "both", tier: 4, edge: true, text: "Her toy in his hands for the whole night, and she doesn't get to say when.",
     toy: "needs", starter: "Ten minutes. He decides when it's on, when it's off, and where. Your stop word still beats everything.",
   },
@@ -577,6 +572,18 @@ const RAW: RawCard[] = [
   {
     kind: "explore", audience: "both", tier: 4, text: "Forbidden: pretending the two of you really shouldn't.",
     starter: "Pick the reason you can't. Five minutes of almost touching, almost kissing, and talking yourselves out of it. Then give in.",
+  },
+  {
+    kind: "explore", audience: "both", tier: 4, edge: true, text: "Letting go completely: chasing a deeper, fuller release, even if it gets messy.",
+    starter: "Bathroom first, then a towel down so nobody's thinking about the sheets. Slow and warm to start, then two fingers curled forward with steady pressure. The only job is to relax. Nothing has to happen, and either of you can switch to something else.",
+  },
+  {
+    kind: "explore", audience: "both", tier: 4, edge: true, text: "Warm wax, dripped slowly, from a massage candle made for skin.",
+    starter: "If you have a candle made for skin, blow it out, test it on your own wrist, then drip a little on their back or thighs and rub it in. If you don't, use warmed oil and a blindfold tonight. Never a regular candle.",
+  },
+  {
+    kind: "explore", audience: "both", tier: 4, edge: true, text: "Being hushed: a hand over your mouth while the other one keeps going.",
+    starter: "Agree who gets hushed. Palm lightly over the mouth, nose always clear, ten seconds at a time. Two taps means the hand comes off right away.",
   },
 
   // ─── TIER 4 · BREATHER ────────────────────────────────────────────

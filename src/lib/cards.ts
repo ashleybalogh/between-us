@@ -62,11 +62,22 @@ export interface PromptCard {
 
 export type RawCard = Omit<PromptCard, "id">;
 
+/**
+ * An id comes from the words on the card, never its place in the deck. A saved
+ * "not for me" points at an id, so adding or moving cards must not change it.
+ * Rewording a card makes it a new card.
+ */
+export function cardId(slug: string, text: string): string {
+  let hash = 5381;
+  for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+  return `${slug}-${hash.toString(36)}`;
+}
+
 /** The tier from which a deck's dares assume clothes are off. */
 const BARE_FROM: Record<string, Tier> = { heat: 3, stretch: 3, arc: 4 };
 
 export const buildDeck = (raw: RawCard[], slug: string): PromptCard[] =>
-  raw.map((card, i) => {
+  raw.map((card) => {
     const bareFrom = BARE_FROM[slug];
     const physical = card.kind === "dare" || card.kind === "try";
     return {
@@ -77,7 +88,7 @@ export const buildDeck = (raw: RawCard[], slug: string): PromptCard[] =>
           ? true
           : undefined,
       ...card,
-      id: `${slug}-t${card.tier}-${card.kind}-${i}`,
+      id: cardId(slug, card.text),
     };
   });
 
@@ -280,6 +291,9 @@ export function checkPool(pool: PromptCard[], stages: StageNeed[]): DeckProblem[
     if (!pool.some((card) => card.slot === slot)) add("error", "close", `no ${slot} card`);
   }
 
+  if (new Set(pool.map((card) => card.id)).size !== pool.length) {
+    add("error", "ids", "two cards share an id, so they have the same words");
+  }
   for (const card of pool) {
     if (card.kind === "explore" && !card.starter) add("error", card.id, "idea has no starter");
     if (card.kind === "close" && !card.slot) add("error", card.id, "close card has no slot");
